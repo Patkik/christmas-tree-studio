@@ -247,9 +247,9 @@ export function expandSwarmSpecs(
       });
     });
 
-    // Act 2: Central grand "MERRY CHRISTMAS" text-burst shell framed squarely above the star
+    // Act 2: Central grand "MERRY CHRISTMAS" text-burst shell clearly above the star topper
     specs.push({
-      target: [0, 10.4, -10.2],
+      target: [0, 12.4, -10.8],
       style: 'merry-christmas',
       paletteIndex: 0,
       seed: (fw.seed ^ 0xc2b2ae35) >>> 0,

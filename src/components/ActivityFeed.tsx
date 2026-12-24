@@ -37,7 +37,7 @@ export function ActivityFeed({ items, onFocusOrnament }: ActivityFeedProps) {
   return (
     <section
       aria-label="Live activity log"
-      className="pointer-events-none fixed bottom-20 left-3 z-10 flex w-[min(86vw,328px)] flex-col gap-1.5 sm:bottom-5 sm:left-4"
+      className="pointer-events-none fixed bottom-20 left-3 z-10 flex w-[min(86vw,328px)] flex-col gap-1.5 lg:bottom-5 lg:left-4"
     >
       {items.length > 4 && (
         <button

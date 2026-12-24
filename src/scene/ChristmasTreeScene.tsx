@@ -401,7 +401,7 @@ export function ChristmasTreeScene({
         maxPolarAngle={Math.PI * 0.485}
         minDistance={3.8}
         maxDistance={32}
-        target={[0, 4.4, 0]}
+        target={[0, 5.0, 0]}
         onStart={() => {
           dollyRef.current.active = false;
         }}

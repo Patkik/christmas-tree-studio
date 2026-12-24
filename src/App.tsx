@@ -257,7 +257,7 @@ export function App() {
       holidayAudio.playComboChime(3);
       fireworkQueueRef.current.push({
         id: makeRandomId('fw_gm'),
-        target: [0, 10.4, -10.2],
+        target: [0, 12.4, -10.8],
         style: 'merry-christmas',
         paletteIndex: 0,
         seed: Math.floor(Date.now() / 60_000) ^ 0x20261225,
@@ -528,7 +528,7 @@ export function App() {
 
     const fw: FireworkBroadcast = {
       id: makeRandomId('fw_barrage'),
-      target: [0, 10.4, -10.2],
+      target: [0, 12.4, -10.8],
       style: 'merry-christmas',
       paletteIndex: 0,
       seed: Math.floor(Math.random() * 0x7fffffff),
@@ -885,7 +885,7 @@ export function App() {
       <Canvas
         dpr={[1, 1.75]}
         shadows
-        camera={{ position: [0, 6.2, 14.8], fov: 45, near: 0.1, far: 220 }}
+        camera={{ position: [0, 5.8, 16.2], fov: 46, near: 0.1, far: 220 }}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
       >
         <ChristmasTreeScene
