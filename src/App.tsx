@@ -1,10 +1,13 @@
+import { Music2 } from 'lucide-react';
 import { Canvas } from '@react-three/fiber';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { holidayAudio } from './audio/holidayAudio';
+import { liveMusicPlayer } from './audio/liveMusicPlayer';
 import { ActivityFeed } from './components/ActivityFeed';
 import { BottomDock } from './components/BottomDock';
 import { DebugRigPanel } from './components/DebugRigPanel';
 import { DecorateTray } from './components/DecorateTray';
+import { MusicPlayerPill } from './components/MusicPlayerPill';
 import { NamePromptModal } from './components/NamePromptModal';
 import { OrnamentInspectorCard } from './components/OrnamentInspectorCard';
 import { TopHud } from './components/TopHud';
@@ -22,6 +25,7 @@ import {
   DEFAULT_SPRING_CONFIG,
   FIREWORK_STYLES,
   MAX_ACTIVITY_ITEMS,
+  MAX_MUSIC_FILE_BYTES,
   RANDOM_PROP_TYPES,
   type ActivityKind,
   type ActivityLogItem,
@@ -29,9 +33,18 @@ import {
   type FireworkStyle,
   type OrnamentType,
   type PlacementDraft,
+  type SharedMusicState,
   type SharedOrnament,
   type SpringConfig,
 } from './types/tree';
+import {
+  cleanTrackTitle,
+  computeSyncedPlaybackPosition,
+  decodeChunksToBytes,
+  encodeBytesToChunks,
+  normalizeAudioMimeType,
+  probeAudioDurationSec,
+} from './utils/musicChunks';
 import {
   canRemoveOrnament,
   getOrCreateOwnerToken,
@@ -86,6 +99,16 @@ export function App() {
 
   const [ornaments, setOrnaments] = useState<SharedOrnament[]>([]);
   const [activityItems, setActivityItems] = useState<ActivityLogItem[]>([]);
+  const [musicState, setMusicState] = useState<SharedMusicState | null>(null);
+  const musicStateRef = useRef<SharedMusicState | null>(null);
+  musicStateRef.current = musicState;
+  const [musicUploadingTitle, setMusicUploadingTitle] = useState<string | null>(null);
+  const [musicUploadProgress, setMusicUploadProgress] = useState(0);
+  const [musicError, setMusicError] = useState<string | null>(null);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const musicInputRef = useRef<HTMLInputElement | null>(null);
+  const dragDepthRef = useRef(0);
   const [onlineCount, setOnlineCount] = useState(1);
   const [muted, setMuted] = useState(false);
 
@@ -165,6 +188,15 @@ export function App() {
     };
   }, []);
 
+  // Wire live music player autoplay callback & cleanup on unmount
+  useEffect(() => {
+    liveMusicPlayer.setAutoplayHandler(setAutoplayBlocked);
+    return () => {
+      liveMusicPlayer.setAutoplayHandler(null);
+      liveMusicPlayer.dispose();
+    };
+  }, []);
+
   // Dispose active rig and cooldown timer on unmount
   useEffect(() => {
     return () => {
@@ -175,8 +207,13 @@ export function App() {
     };
   }, []);
 
+  const getServerNowMs = useCallback(() => {
+    return syncAdapterRef.current?.getServerNowMs?.() ?? Date.now();
+  }, []);
+
   // Create, subscribe, and cleanly dispose sync adapter (React 19 StrictMode safe)
   useEffect(() => {
+    let active = true;
     const adapter = createSyncAdapter(roomId);
     syncAdapterRef.current = adapter;
     setSyncMode(adapter.mode);
@@ -217,12 +254,37 @@ export function App() {
       });
     });
 
+    const unsubMusic = adapter.subscribeMusic((nextState) => {
+      if (!active) return;
+      setMusicState(nextState);
+      if (!nextState) {
+        liveMusicPlayer.clear();
+        return;
+      }
+      const nowMs = adapter.getServerNowMs?.() ?? Date.now();
+      if (liveMusicPlayer.loadedTrackId === nextState.trackId) {
+        void liveMusicPlayer.sync(nextState, nowMs);
+        return;
+      }
+      void adapter.fetchMusicChunks(nextState.trackId, nextState.chunkCount).then((chunks) => {
+        if (!active || !chunks) return;
+        if (musicStateRef.current?.trackId !== nextState.trackId) return;
+        const bytes = decodeChunksToBytes(chunks);
+        const blob = new Blob([bytes.buffer as ArrayBuffer], { type: nextState.mimeType });
+        liveMusicPlayer.loadBlob(nextState.trackId, blob);
+        const latest = musicStateRef.current ?? nextState;
+        void liveMusicPlayer.sync(latest, adapter.getServerNowMs?.() ?? Date.now());
+      });
+    });
+
     return () => {
+      active = false;
       unsubStatus?.();
       unsubOrnaments();
       unsubFireworks();
       unsubPresence();
       unsubActivity();
+      unsubMusic();
       adapter.dispose?.();
       if (syncAdapterRef.current === adapter) {
         syncAdapterRef.current = null;
@@ -342,7 +404,170 @@ export function App() {
     const nextMuted = !muted;
     setMuted(nextMuted);
     holidayAudio.setMuted(nextMuted);
+    liveMusicPlayer.setMuted(nextMuted);
   }, [muted]);
+
+  const handleUploadGlb = useCallback(async (file: File) => {
+    setGlbError(null);
+    try {
+      const nextRig = await parseUploadedGlb(file);
+      setRig((prev) => {
+        prev.dispose();
+        return nextRig;
+      });
+    } catch (err) {
+      setGlbError(err instanceof Error ? err.message : 'Failed to parse .GLB file.');
+    }
+  }, []);
+
+  const handleMusicFile = useCallback(
+    async (file: File) => {
+      setMusicError(null);
+      const mimeType = normalizeAudioMimeType(file.name, file.type);
+      if (!mimeType) {
+        setMusicError('Unsupported file. Drop MP3, WAV, M4A, OGG, AAC, WebM, or FLAC.');
+        return;
+      }
+      if (file.size <= 0 || file.size > MAX_MUSIC_FILE_BYTES) {
+        setMusicError('Audio file must be under 10 MB.');
+        return;
+      }
+
+      const title = cleanTrackTitle(file.name);
+      const trackId = makeRandomId('trk');
+      setMusicUploadingTitle(title);
+      setMusicUploadProgress(0.05);
+
+      try {
+        const buffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        const chunks = encodeBytesToChunks(bytes);
+        const blob = new Blob([buffer], { type: mimeType });
+        const durationSec = await probeAudioDurationSec(blob);
+
+        const nowMs = getServerNowMs();
+        const nextTrack: SharedMusicState = {
+          trackId,
+          title,
+          mimeType,
+          chunkCount: chunks.length,
+          sizeBytes: file.size,
+          durationSec,
+          isPlaying: true,
+          offsetSec: 0,
+          anchorMs: nowMs,
+          uploadedBy: authorName.trim() || 'Guest',
+          ownerToken,
+          updatedAt: Date.now(),
+        };
+
+        // Load locally right away so playback starts instantaneously on uploader's device
+        liveMusicPlayer.loadBlob(trackId, blob);
+        const prevTrack = musicStateRef.current;
+        await syncAdapterRef.current?.uploadMusicTrack(
+          nextTrack,
+          chunks,
+          (fraction) => setMusicUploadProgress(fraction),
+          prevTrack,
+        );
+        setMusicState(nextTrack);
+        await liveMusicPlayer.unlockAndPlay(nextTrack, getServerNowMs());
+        logActivity('music', `played ${title}`);
+      } catch (err) {
+        setMusicError(err instanceof Error ? err.message : 'Failed to upload audio track.');
+      } finally {
+        setMusicUploadingTitle(null);
+        setMusicUploadProgress(0);
+      }
+    },
+    [authorName, ownerToken, getServerNowMs, logActivity],
+  );
+
+  const handleToggleMusicPlay = useCallback(() => {
+    const cur = musicStateRef.current;
+    if (!cur) return;
+    const nowMs = getServerNowMs();
+    const currentPos = computeSyncedPlaybackPosition(cur, nowMs);
+    const nextIsPlaying = !cur.isPlaying;
+    const nextState: SharedMusicState = {
+      ...cur,
+      isPlaying: nextIsPlaying,
+      offsetSec: currentPos,
+      anchorMs: nowMs,
+      updatedAt: Date.now(),
+    };
+    setMusicState(nextState);
+    if (nextIsPlaying) {
+      void liveMusicPlayer.unlockAndPlay(nextState, nowMs);
+    } else {
+      void liveMusicPlayer.sync(nextState, nowMs);
+    }
+    void syncAdapterRef.current?.updateMusicPlayback({
+      isPlaying: nextIsPlaying,
+      offsetSec: currentPos,
+      anchorMs: nowMs,
+    });
+  }, [getServerNowMs]);
+
+  const handleUnlockAutoplay = useCallback(() => {
+    const cur = musicStateRef.current;
+    if (!cur) return;
+    void liveMusicPlayer.unlockAndPlay(cur, getServerNowMs());
+  }, [getServerNowMs]);
+
+  const handleClearMusic = useCallback(() => {
+    const prev = musicStateRef.current;
+    liveMusicPlayer.clear();
+    setMusicState(null);
+    setMusicError(null);
+    void syncAdapterRef.current?.clearMusicTrack(prev);
+  }, []);
+
+  // Global drag-and-drop overlay for audio files (and .glb when debug is enabled)
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) =>
+      Boolean(e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files'));
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current += 1;
+      setIsDraggingFile(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setIsDraggingFile(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setIsDraggingFile(false);
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      if (isDebug && /\.(glb|gltf)$/i.test(file.name)) {
+        void handleUploadGlb(file);
+        return;
+      }
+      void handleMusicFile(file);
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [isDebug, handleUploadGlb, handleMusicFile]);
 
   const handleToggleDecorate = useCallback(() => {
     if (placementDraft) {
@@ -426,19 +651,6 @@ export function App() {
     [ornaments, logActivity],
   );
 
-  const handleUploadGlb = useCallback(async (file: File) => {
-    setGlbError(null);
-    try {
-      const nextRig = await parseUploadedGlb(file);
-      setRig((prev) => {
-        prev.dispose();
-        return nextRig;
-      });
-    } catch (err) {
-      setGlbError(err instanceof Error ? err.message : 'Failed to parse .GLB file.');
-    }
-  }, []);
-
   const handleResetTree = useCallback(() => {
     setGlbError(null);
     const procedural = buildProceduralRiggedTree();
@@ -478,8 +690,22 @@ export function App() {
           onSelectOrnament={(orn) => setSelectedOrnamentId(orn ? orn.id : null)}
           onFireworkLaunchAudio={() => holidayAudio.playRocketLaunch()}
           onFireworkBoomAudio={(style, size) => holidayAudio.playFireworkBurst(style, size)}
+          getMusicEnergy={() => liveMusicPlayer.getEnergy()}
         />
       </Canvas>
+
+      {/* Hidden file input for live music upload */}
+      <input
+        ref={musicInputRef}
+        type="file"
+        accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac,.flac,.webm"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) void handleMusicFile(file);
+        }}
+      />
 
       {/* Ultra-Minimalist Top HUD */}
       <TopHud
@@ -489,6 +715,8 @@ export function App() {
         displayName={hasConfirmedName ? authorName : ''}
         onEditName={() => setShowNamePrompt(true)}
         syncStatus={syncStatus}
+        musicPlaying={Boolean(musicState?.isPlaying)}
+        onUploadMusicClick={() => musicInputRef.current?.click()}
         muted={muted}
         onToggleMute={handleToggleMute}
         promptMode={promptMode}
@@ -500,6 +728,22 @@ export function App() {
 
       {/* Minimal Live Activity Feed */}
       <ActivityFeed items={activityItems} />
+
+      {/* Live Room Music Pill */}
+      <MusicPlayerPill
+        musicState={musicState}
+        uploadingTitle={musicUploadingTitle}
+        uploadProgress={musicUploadProgress}
+        error={musicError}
+        muted={muted}
+        autoplayBlocked={autoplayBlocked}
+        getServerNowMs={getServerNowMs}
+        onTogglePlay={handleToggleMusicPlay}
+        onUnlockAutoplay={handleUnlockAutoplay}
+        onReplaceClick={() => musicInputRef.current?.click()}
+        onClear={handleClearMusic}
+        onDismissError={() => setMusicError(null)}
+      />
 
       {/* Ornament Inspection Card */}
       {selectedOrnament && (
@@ -564,6 +808,21 @@ export function App() {
           onConfirm={handleConfirmName}
           onClose={hasConfirmedName ? () => setShowNamePrompt(false) : undefined}
         />
+      )}
+
+      {/* Full-Viewport Drag-and-Drop Audio Overlay */}
+      {isDraggingFile && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/65 p-6 backdrop-blur-sm">
+          <div className="studio-popover flex flex-col items-center gap-2 rounded-2xl border-dashed border-amber-300/70 px-8 py-7 text-center shadow-2xl">
+            <Music2 className="h-7 w-7 text-amber-300" aria-hidden="true" />
+            <p className="text-sm font-semibold text-neutral-50">
+              Drop audio to play live for everyone
+            </p>
+            <p className="text-xs text-neutral-400">
+              MP3, WAV, M4A, OGG, AAC, WebM or FLAC · max 10 MB
+            </p>
+          </div>
+        </div>
       )}
     </main>
   );

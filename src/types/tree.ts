@@ -93,13 +93,14 @@ export interface ExpandedFireworkSpec {
   delaySec: number;
 }
 
-export type ActivityKind = 'firework' | 'swarm' | 'decorate' | 'remove';
+export type ActivityKind = 'firework' | 'swarm' | 'decorate' | 'remove' | 'music';
 
 export const ACTIVITY_KINDS: readonly ActivityKind[] = [
   'firework',
   'swarm',
   'decorate',
   'remove',
+  'music',
 ] as const;
 
 export interface ActivityLogItem {
@@ -108,6 +109,21 @@ export interface ActivityLogItem {
   action: string;
   kind: ActivityKind;
   createdAt: number;
+}
+
+export interface SharedMusicState {
+  trackId: string;
+  title: string;
+  mimeType: string;
+  chunkCount: number;
+  sizeBytes: number;
+  durationSec: number;
+  isPlaying: boolean;
+  offsetSec: number;
+  anchorMs: number;
+  uploadedBy: string;
+  ownerToken: string;
+  updatedAt: number;
 }
 
 export interface PlacementDraft {
@@ -134,3 +150,21 @@ export const MAX_AUTHOR_LENGTH = 16;
 export const MAX_IMAGE_DATA_URL_LENGTH = 220_000;
 export const MAX_ACTIVITY_ITEMS = 30;
 export const MAX_ACTIVITY_ACTION_LENGTH = 64;
+
+export const MAX_MUSIC_FILE_BYTES = 10 * 1024 * 1024;
+export const MUSIC_CHUNK_RAW_BYTES = 480 * 1024;
+export const MAX_MUSIC_CHUNKS = 24;
+export const MAX_MUSIC_TITLE_LENGTH = 48;
+
+export const ALLOWED_AUDIO_MIME_TYPES: readonly string[] = [
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/aac',
+  'audio/ogg',
+  'audio/webm',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/flac',
+] as const;

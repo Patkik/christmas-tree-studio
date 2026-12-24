@@ -3,6 +3,7 @@ import {
   FIREWORK_STYLES,
   type ActivityLogItem,
   type FireworkBroadcast,
+  type SharedMusicState,
   type SharedOrnament,
 } from '../../types/tree';
 import {
@@ -14,6 +15,7 @@ import {
   isTapWithinThreshold,
   sanitizeRoomSlug,
   validateActivity,
+  validateMusicState,
   validateOrnament,
 } from '../validation';
 
@@ -177,5 +179,29 @@ describe('validation utilities', () => {
     }
     // Final climax shells are staggered later than the first wave
     expect(runA[runA.length - 1].delaySec).toBeGreaterThan(runA[0].delaySec);
+  });
+
+  it('validates shared music state and rejects bad mime, oversize, or invalid chunkCount', () => {
+    const valid: SharedMusicState = {
+      trackId: 'trk_abc123',
+      title: 'Silent Night',
+      mimeType: 'audio/mpeg',
+      chunkCount: 3,
+      sizeBytes: 1_200_000,
+      durationSec: 185,
+      isPlaying: true,
+      offsetSec: 12,
+      anchorMs: 1_700_000_000_000,
+      uploadedBy: 'Kristine',
+      ownerToken: 'owner-abcdef12',
+      updatedAt: 1_700_000_000_000,
+    };
+    expect(validateMusicState(valid)).toEqual(valid);
+    expect(validateMusicState(null)).toBeNull();
+    expect(validateMusicState({ ...valid, mimeType: 'text/html' })).toBeNull();
+    expect(validateMusicState({ ...valid, chunkCount: 0 })).toBeNull();
+    expect(validateMusicState({ ...valid, chunkCount: 25 })).toBeNull();
+    expect(validateMusicState({ ...valid, sizeBytes: 11 * 1024 * 1024 })).toBeNull();
+    expect(validateMusicState({ ...valid, title: 'x'.repeat(49) })).toBeNull();
   });
 });

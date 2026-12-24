@@ -56,3 +56,18 @@
 .studio-btn:active:not(:disabled) {
   transform: scale(0.97);
 }
+
+@keyframes eqPulse {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: eqPulse 0.72s ease-in-out infinite;
+}

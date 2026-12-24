@@ -1,16 +1,21 @@
 import {
   ACTIVITY_KINDS,
+  ALLOWED_AUDIO_MIME_TYPES,
   FIREWORK_STYLES,
   MAX_ACTIVITY_ACTION_LENGTH,
   MAX_AUTHOR_LENGTH,
   MAX_CAPTION_LENGTH,
   MAX_IMAGE_DATA_URL_LENGTH,
+  MAX_MUSIC_CHUNKS,
+  MAX_MUSIC_FILE_BYTES,
+  MAX_MUSIC_TITLE_LENGTH,
   ORNAMENT_TYPES,
   type ActivityKind,
   type ActivityLogItem,
   type ExpandedFireworkSpec,
   type FireworkBroadcast,
   type OrnamentType,
+  type SharedMusicState,
   type SharedOrnament,
 } from '../types/tree';
 
@@ -264,6 +269,78 @@ export function expandSwarmSpecs(
   }
 
   return specs.sort((a, b) => a.delaySec - b.delaySec);
+}
+
+export function validateMusicState(raw: unknown): SharedMusicState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+
+  if (typeof r.trackId !== 'string' || r.trackId.trim().length === 0 || r.trackId.length > 80) {
+    return null;
+  }
+  if (typeof r.title !== 'string') return null;
+  const title = r.title.trim();
+  if (title.length === 0 || title.length > MAX_MUSIC_TITLE_LENGTH) return null;
+  if (
+    typeof r.mimeType !== 'string' ||
+    !(ALLOWED_AUDIO_MIME_TYPES as readonly string[]).includes(r.mimeType)
+  ) {
+    return null;
+  }
+  if (
+    typeof r.chunkCount !== 'number' ||
+    !Number.isInteger(r.chunkCount) ||
+    r.chunkCount < 1 ||
+    r.chunkCount > MAX_MUSIC_CHUNKS
+  ) {
+    return null;
+  }
+  if (
+    typeof r.sizeBytes !== 'number' ||
+    !Number.isFinite(r.sizeBytes) ||
+    r.sizeBytes <= 0 ||
+    r.sizeBytes > MAX_MUSIC_FILE_BYTES
+  ) {
+    return null;
+  }
+  if (typeof r.durationSec !== 'number' || !Number.isFinite(r.durationSec) || r.durationSec < 0) {
+    return null;
+  }
+  if (typeof r.isPlaying !== 'boolean') return null;
+  if (typeof r.offsetSec !== 'number' || !Number.isFinite(r.offsetSec) || r.offsetSec < 0) {
+    return null;
+  }
+  if (typeof r.anchorMs !== 'number' || !Number.isFinite(r.anchorMs) || r.anchorMs < 0) {
+    return null;
+  }
+  if (typeof r.uploadedBy !== 'string') return null;
+  const uploadedBy = r.uploadedBy.trim();
+  if (uploadedBy.length === 0 || uploadedBy.length > MAX_AUTHOR_LENGTH) return null;
+  if (
+    typeof r.ownerToken !== 'string' ||
+    r.ownerToken.trim().length < 8 ||
+    r.ownerToken.length > 128
+  ) {
+    return null;
+  }
+  if (typeof r.updatedAt !== 'number' || !Number.isFinite(r.updatedAt) || r.updatedAt < 0) {
+    return null;
+  }
+
+  return {
+    trackId: r.trackId.trim(),
+    title,
+    mimeType: r.mimeType,
+    chunkCount: r.chunkCount,
+    sizeBytes: r.sizeBytes,
+    durationSec: r.durationSec,
+    isPlaying: r.isPlaying,
+    offsetSec: r.offsetSec,
+    anchorMs: r.anchorMs,
+    uploadedBy,
+    ownerToken: r.ownerToken.trim(),
+    updatedAt: r.updatedAt,
+  };
 }
 
 export function getOrCreateOwnerToken(): string {

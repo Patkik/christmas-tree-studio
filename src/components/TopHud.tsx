@@ -1,4 +1,4 @@
-import { Check, Share2, User, Volume2, VolumeX, X } from 'lucide-react';
+import { Check, Music2, Share2, User, Volume2, VolumeX, X } from 'lucide-react';
 import { useState } from 'react';
 import type { SyncStatus } from '../services/syncTypes';
 
@@ -9,6 +9,8 @@ interface TopHudProps {
   displayName: string;
   onEditName: () => void;
   syncStatus: SyncStatus;
+  musicPlaying: boolean;
+  onUploadMusicClick: () => void;
   muted: boolean;
   onToggleMute: () => void;
   promptMode: 'none' | 'place' | 'aim';
@@ -22,6 +24,8 @@ export function TopHud({
   displayName,
   onEditName,
   syncStatus,
+  musicPlaying,
+  onUploadMusicClick,
   muted,
   onToggleMute,
   promptMode,
@@ -138,6 +142,18 @@ export function TopHud({
 
       {/* Top-Right Minimal Icon Pills */}
       <div className="pointer-events-auto flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onUploadMusicClick}
+          className={`studio-surface studio-btn flex h-10 w-10 items-center justify-center rounded-full hover:border-white/30 hover:bg-white/10 hover:text-white ${
+            musicPlaying ? 'border-amber-300/45 text-amber-200' : 'text-neutral-200'
+          }`}
+          aria-label="Drop or upload live music"
+          title="Drop or upload an audio file to play live"
+        >
+          <Music2 className="h-4 w-4" aria-hidden="true" />
+        </button>
+
         <button
           type="button"
           onClick={onToggleMute}

@@ -77,10 +77,45 @@ service cloud.firestore {
         && request.resource.data.action is string
         && request.resource.data.action.size() > 0
         && request.resource.data.action.size() <= 64
-        && request.resource.data.kind in ['firework', 'swarm', 'decorate', 'remove']
+        && request.resource.data.kind in ['firework', 'swarm', 'decorate', 'remove', 'music']
         && request.resource.data.createdAt is number;
 
       allow update, delete: if false;
+    }
+
+    match /rooms/{roomId}/music/{docId} {
+      allow read, delete: if true;
+
+      allow create, update: if request.resource.data.trackId is string
+        && request.resource.data.trackId.size() > 0
+        && request.resource.data.trackId.size() <= 80
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 48
+        && request.resource.data.mimeType is string
+        && request.resource.data.chunkCount is number
+        && request.resource.data.chunkCount >= 1
+        && request.resource.data.chunkCount <= 24
+        && request.resource.data.sizeBytes is number
+        && request.resource.data.sizeBytes > 0
+        && request.resource.data.sizeBytes <= 10485760
+        && request.resource.data.isPlaying is bool
+        && request.resource.data.offsetSec is number
+        && request.resource.data.offsetSec >= 0
+        && request.resource.data.uploadedBy is string
+        && request.resource.data.uploadedBy.size() <= 16;
+    }
+
+    match /rooms/{roomId}/musicChunks/{chunkId} {
+      allow read, delete: if true;
+
+      allow create: if request.resource.data.keys().hasAll(['trackId', 'index', 'data'])
+        && request.resource.data.trackId is string
+        && request.resource.data.index is number
+        && request.resource.data.data is string
+        && request.resource.data.data.size() <= 750000;
+
+      allow update: if false;
     }
   }
 }

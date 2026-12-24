@@ -17,6 +17,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getFirestore,
   limit,
   onSnapshot,
@@ -32,9 +33,10 @@ import {
   MAX_ORNAMENTS_PER_ROOM,
   type ActivityLogItem,
   type FireworkBroadcast,
+  type SharedMusicState,
   type SharedOrnament,
 } from '../types/tree';
-import { validateActivity, validateOrnament } from '../utils/validation';
+import { validateActivity, validateMusicState, validateOrnament } from '../utils/validation';
 import type { SyncStatus, TreeSyncAdapter } from './syncTypes';
 
 interface FirebaseEnvConfig {
@@ -49,6 +51,7 @@ interface FirebaseEnvConfig {
 
 const FIRESTORE_PRESENCE_HEARTBEAT_MS = 30_000;
 const FIRESTORE_PRESENCE_TTL_MS = 75_000;
+const CHUNK_UPLOAD_CONCURRENCY = 3;
 
 export function readFirebaseEnvConfig(): FirebaseEnvConfig | null {
   const apiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
@@ -126,9 +129,11 @@ export function createFirebaseSyncAdapter(
   const fireworksCol = collection(db, 'rooms', roomId, 'fireworks');
   const presenceCol = collection(db, 'rooms', roomId, 'presence');
   const activityCol = collection(db, 'rooms', roomId, 'activity');
+  const musicCurrentRef = doc(db, 'rooms', roomId, 'music', 'current');
 
   const seenOrnamentIds = new Set<string>();
   let initialSnapshotDone = false;
+  let serverClockOffsetMs = 0;
 
   const statusListeners = new Set<(status: SyncStatus) => void>();
   let currentStatus: SyncStatus = { state: 'connecting' };
@@ -153,10 +158,23 @@ export function createFirebaseSyncAdapter(
     reportStatus({ state: 'error', code, message });
   };
 
+  const deleteTrackChunksBestEffort = (track: SharedMusicState | null | undefined) => {
+    if (!track) return;
+    for (let i = 0; i < track.chunkCount; i++) {
+      deleteDoc(doc(db, 'rooms', roomId, 'musicChunks', `${track.trackId}_${i}`)).catch(
+        () => undefined,
+      );
+    }
+  };
+
   return {
     mode: 'firebase',
     roomId,
     clientId,
+
+    getServerNowMs() {
+      return Date.now() + serverClockOffsetMs;
+    },
 
     subscribeStatus(onStatus) {
       statusListeners.add(onStatus);
@@ -253,8 +271,6 @@ export function createFirebaseSyncAdapter(
         );
       }
 
-      // Clock-skew-proof Firestore listener: seed existing IDs on first snapshot,
-      // then emit only newly added documents created after join.
       let initialized = false;
       const fwQuery = fsQuery(fireworksCol, orderBy('createdAt', 'desc'), limit(20));
       return onSnapshot(
@@ -359,13 +375,14 @@ export function createFirebaseSyncAdapter(
         presenceCol,
         { includeMetadataChanges: false },
         (snapshot) => {
-          // Compare presence heartbeats against the latest server timestamp
-          // so differing device clocks never hide active visitors.
           let latestServerMs = 0;
           const docTimes: (number | null)[] = [];
           snapshot.forEach((docSnap) => {
             const data = docSnap.data() as { ts?: unknown };
             const ms = toTimestampMillis(data.ts);
+            if (docSnap.id === clientId && ms !== null) {
+              serverClockOffsetMs = ms - Date.now();
+            }
             docTimes.push(ms);
             if (ms !== null && ms > latestServerMs) latestServerMs = ms;
           });
@@ -413,6 +430,113 @@ export function createFirebaseSyncAdapter(
       if (!clean) return;
       try {
         await setDoc(doc(db, 'rooms', roomId, 'activity', clean.id), clean);
+      } catch (err) {
+        reportError(err);
+      }
+    },
+
+    subscribeMusic(onUpdate) {
+      return onSnapshot(
+        musicCurrentRef,
+        (docSnap) => {
+          if (!docSnap.exists()) {
+            onUpdate(null);
+            return;
+          }
+          const raw = docSnap.data() as Record<string, unknown>;
+          const parsed = validateMusicState(raw);
+          if (!parsed) {
+            onUpdate(null);
+            return;
+          }
+          const serverAnchorMs = toTimestampMillis(raw.anchorServerTs);
+          onUpdate({
+            ...parsed,
+            anchorMs: serverAnchorMs ?? parsed.anchorMs,
+          });
+        },
+        reportError,
+      );
+    },
+
+    async uploadMusicTrack(state, chunks, onProgress, previousTrack) {
+      const clean = validateMusicState(state);
+      if (!clean) throw new Error('Invalid music track metadata');
+
+      let completed = 0;
+      for (let i = 0; i < chunks.length; i += CHUNK_UPLOAD_CONCURRENCY) {
+        const batch = chunks.slice(i, i + CHUNK_UPLOAD_CONCURRENCY);
+        await Promise.all(
+          batch.map((data, idx) => {
+            const chunkIndex = i + idx;
+            return setDoc(
+              doc(db, 'rooms', roomId, 'musicChunks', `${clean.trackId}_${chunkIndex}`),
+              {
+                trackId: clean.trackId,
+                index: chunkIndex,
+                data,
+              },
+            ).then(() => {
+              completed += 1;
+              onProgress?.(completed / Math.max(1, chunks.length));
+            });
+          }),
+        );
+      }
+
+      await setDoc(musicCurrentRef, {
+        ...clean,
+        anchorServerTs: fsServerTimestamp(),
+      });
+
+      if (previousTrack && previousTrack.trackId !== clean.trackId) {
+        deleteTrackChunksBestEffort(previousTrack);
+      }
+    },
+
+    async fetchMusicChunks(trackId, chunkCount) {
+      try {
+        const snaps = await Promise.all(
+          Array.from({ length: chunkCount }, (_, i) =>
+            getDoc(doc(db, 'rooms', roomId, 'musicChunks', `${trackId}_${i}`)),
+          ),
+        );
+        const chunks: string[] = [];
+        for (const snap of snaps) {
+          if (!snap.exists()) return null;
+          const data = snap.data().data;
+          if (typeof data !== 'string') return null;
+          chunks.push(data);
+        }
+        return chunks;
+      } catch (err) {
+        reportError(err);
+        return null;
+      }
+    },
+
+    async updateMusicPlayback(patch) {
+      try {
+        await setDoc(
+          musicCurrentRef,
+          {
+            isPlaying: patch.isPlaying,
+            offsetSec: Math.max(0, patch.offsetSec),
+            anchorMs: patch.anchorMs,
+            anchorServerTs: fsServerTimestamp(),
+            updatedAt: Date.now(),
+          },
+          { merge: true },
+        );
+      } catch (err) {
+        reportError(err);
+      }
+    },
+
+    async clearMusicTrack(previousTrack) {
+      try {
+        await deleteDoc(musicCurrentRef);
+        deleteTrackChunksBestEffort(previousTrack);
       } catch (err) {
         reportError(err);
       }

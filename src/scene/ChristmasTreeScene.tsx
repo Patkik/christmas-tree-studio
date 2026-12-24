@@ -42,6 +42,7 @@ interface ChristmasTreeSceneProps {
   onSelectOrnament: (ornament: SharedOrnament | null) => void;
   onFireworkLaunchAudio: (style: FireworkStyle) => void;
   onFireworkBoomAudio: (style: FireworkStyle, size: number) => void;
+  getMusicEnergy?: () => number;
 }
 
 export function ChristmasTreeScene({
@@ -58,6 +59,7 @@ export function ChristmasTreeScene({
   onSelectOrnament,
   onFireworkLaunchAudio,
   onFireworkBoomAudio,
+  getMusicEnergy,
 }: ChristmasTreeSceneProps) {
   const { scene } = useThree();
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
@@ -116,17 +118,18 @@ export function ChristmasTreeScene({
     const elapsed = state.clock.elapsedTime;
     stepRigSprings(rig, dt, elapsed, springConfig);
 
-    // Update instanced fairy lights with minimal CPU & 3 draw calls total
+    // Update instanced fairy lights with minimal CPU & subtle live music beat pulse
+    const beatEnergy = getMusicEnergy ? getMusicEnergy() : 0;
     for (const batch of rig.fairyLightBatches) {
       for (let i = 0; i < batch.items.length; i++) {
         const item = batch.items[i];
         const pulse = 0.58 + 0.42 * Math.sin(elapsed * item.speed + item.phase);
-        const s = 0.82 + pulse * 0.36;
+        const s = 0.82 + pulse * 0.36 + beatEnergy * 0.42;
         dummyObj.position.copy(item.localPosition);
         dummyObj.scale.setScalar(s);
         dummyObj.updateMatrix();
         batch.mesh.setMatrixAt(i, dummyObj.matrix);
-        tempColor.copy(item.baseColor).multiplyScalar(0.5 + pulse * 0.9);
+        tempColor.copy(item.baseColor).multiplyScalar(0.5 + pulse * 0.9 + beatEnergy * 0.85);
         batch.mesh.setColorAt(i, tempColor);
       }
       batch.mesh.instanceMatrix.needsUpdate = true;

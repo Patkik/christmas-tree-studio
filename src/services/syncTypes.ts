@@ -1,4 +1,9 @@
-import type { ActivityLogItem, FireworkBroadcast, SharedOrnament } from '../types/tree';
+import type {
+  ActivityLogItem,
+  FireworkBroadcast,
+  SharedMusicState,
+  SharedOrnament,
+} from '../types/tree';
 
 export type SyncMode = 'firebase' | 'local';
 
@@ -23,6 +28,21 @@ export interface TreeSyncAdapter {
   subscribePresence: (onCount: (count: number) => void) => () => void;
   subscribeActivity: (onUpdate: (items: ActivityLogItem[]) => void) => () => void;
   addActivity: (item: ActivityLogItem) => Promise<void>;
+  subscribeMusic: (onUpdate: (state: SharedMusicState | null) => void) => () => void;
+  uploadMusicTrack: (
+    state: SharedMusicState,
+    chunks: string[],
+    onProgress?: (fraction: number) => void,
+    previousTrack?: SharedMusicState | null,
+  ) => Promise<void>;
+  fetchMusicChunks: (trackId: string, chunkCount: number) => Promise<string[] | null>;
+  updateMusicPlayback: (patch: {
+    isPlaying: boolean;
+    offsetSec: number;
+    anchorMs: number;
+  }) => Promise<void>;
+  clearMusicTrack: (previousTrack?: SharedMusicState | null) => Promise<void>;
+  getServerNowMs?: () => number;
   subscribeStatus?: (onStatus: (status: SyncStatus) => void) => () => void;
   dispose?: () => void;
 }

@@ -17,6 +17,8 @@ function dotColor(kind: ActivityKind): string {
       return 'bg-emerald-400';
     case 'remove':
       return 'bg-rose-400';
+    case 'music':
+      return 'bg-sky-400 shadow-[0_0_6px_rgba(56,189,248,0.85)]';
   }
 }
 

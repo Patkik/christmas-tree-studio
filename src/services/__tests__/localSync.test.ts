@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLocalSyncAdapter } from '../localSync';
-import type { ActivityLogItem, FireworkBroadcast, SharedOrnament } from '../../types/tree';
+import type {
+  ActivityLogItem,
+  FireworkBroadcast,
+  SharedMusicState,
+  SharedOrnament,
+} from '../../types/tree';
 
 class FakeBroadcastChannel {
   static channels = new Map<string, Set<FakeBroadcastChannel>>();
@@ -152,6 +157,57 @@ describe('localSync adapter', () => {
     expect(itemsB).toHaveLength(1);
     expect(itemsB[0].actorName).toBe('kristine');
     expect(itemsB[0].action).toBe('used fireworks');
+
+    uA();
+    uB();
+    tabA.dispose?.();
+    tabB.dispose?.();
+  });
+
+  it('syncs uploaded music state, chunks, playback toggle, and clear across tabs', async () => {
+    const tabA = createLocalSyncAdapter('music-room');
+    const tabB = createLocalSyncAdapter('music-room');
+
+    const musicState: { a: SharedMusicState | null; b: SharedMusicState | null } = {
+      a: null,
+      b: null,
+    };
+    const uA = tabA.subscribeMusic((m) => {
+      musicState.a = m;
+    });
+    const uB = tabB.subscribeMusic((m) => {
+      musicState.b = m;
+    });
+
+    const track: SharedMusicState = {
+      trackId: 'trk_test_1',
+      title: 'Holiday Beat',
+      mimeType: 'audio/wav',
+      chunkCount: 2,
+      sizeBytes: 2048,
+      durationSec: 45,
+      isPlaying: true,
+      offsetSec: 0,
+      anchorMs: Date.now(),
+      uploadedBy: 'Pat',
+      ownerToken: 'owner-music-1234',
+      updatedAt: Date.now(),
+    };
+
+    await tabA.uploadMusicTrack(track, ['AQID', 'BAUG']);
+    expect(musicState.a?.trackId).toBe('trk_test_1');
+    expect(musicState.b?.trackId).toBe('trk_test_1');
+
+    const chunks = await tabB.fetchMusicChunks('trk_test_1', 2);
+    expect(chunks).toEqual(['AQID', 'BAUG']);
+
+    await tabB.updateMusicPlayback({ isPlaying: false, offsetSec: 12.5, anchorMs: Date.now() });
+    expect(musicState.a?.isPlaying).toBe(false);
+    expect(musicState.a?.offsetSec).toBeCloseTo(12.5);
+
+    await tabA.clearMusicTrack(track);
+    expect(musicState.a).toBeNull();
+    expect(musicState.b).toBeNull();
 
     uA();
     uB();
