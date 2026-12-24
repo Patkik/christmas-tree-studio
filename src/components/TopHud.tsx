@@ -13,7 +13,7 @@ interface TopHudProps {
   onUploadMusicClick: () => void;
   muted: boolean;
   onToggleMute: () => void;
-  promptMode: 'none' | 'place' | 'aim';
+  promptMode: 'none' | 'place' | 'aim' | 'milestone';
   onCancelPrompt: () => void;
 }
 
@@ -120,23 +120,31 @@ export function TopHud({
         >
           <span
             className={`h-1.5 w-1.5 rounded-full ${
-              promptMode === 'place' ? 'bg-amber-300' : 'bg-sky-300'
+              promptMode === 'place'
+                ? 'bg-amber-300'
+                : promptMode === 'milestone'
+                  ? 'bg-yellow-300 shadow-[0_0_8px_rgba(253,224,71,0.9)]'
+                  : 'bg-sky-300'
             }`}
             aria-hidden="true"
           />
           <span>
             {promptMode === 'place'
               ? 'Tap any branch to hang • Esc to cancel'
-              : 'Tap anywhere in the sky to launch • Esc to cancel'}
+              : promptMode === 'milestone'
+                ? 'Golden Minute Finale'
+                : 'Tap anywhere in the sky to launch • Esc to cancel'}
           </span>
-          <button
-            type="button"
-            onClick={onCancelPrompt}
-            className="studio-btn -mr-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-white/5 text-neutral-300 hover:bg-white/15 hover:text-white"
-            aria-label="Cancel mode"
-          >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          {promptMode !== 'milestone' && (
+            <button
+              type="button"
+              onClick={onCancelPrompt}
+              className="studio-btn -mr-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-white/5 text-neutral-300 hover:bg-white/15 hover:text-white"
+              aria-label="Cancel mode"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
       )}
 

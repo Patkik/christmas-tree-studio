@@ -1,7 +1,7 @@
 import {
+  ABSTRACT_FIREWORK_STYLES,
   ACTIVITY_KINDS,
   ALLOWED_AUDIO_MIME_TYPES,
-  FIREWORK_STYLES,
   MAX_ACTIVITY_ACTION_LENGTH,
   MAX_AUTHOR_LENGTH,
   MAX_CAPTION_LENGTH,
@@ -183,12 +183,35 @@ export function validateActivity(raw: unknown): ActivityLogItem | null {
     return null;
   }
 
+  let ornamentId: string | undefined;
+  if (r.ornamentId !== undefined) {
+    if (typeof r.ornamentId !== 'string') return null;
+    const trimmed = r.ornamentId.trim();
+    if (trimmed.length === 0 || trimmed.length > 128) return null;
+    ornamentId = trimmed;
+  }
+
+  let comboCount: number | undefined;
+  if (r.comboCount !== undefined) {
+    if (
+      typeof r.comboCount !== 'number' ||
+      !Number.isInteger(r.comboCount) ||
+      r.comboCount < 2 ||
+      r.comboCount > 20
+    ) {
+      return null;
+    }
+    comboCount = r.comboCount;
+  }
+
   return {
     id: r.id.trim(),
     actorName,
     action,
     kind: r.kind as ActivityKind,
     createdAt: r.createdAt,
+    ...(ornamentId ? { ornamentId } : {}),
+    ...(comboCount !== undefined ? { comboCount } : {}),
   };
 }
 
@@ -201,7 +224,83 @@ export function expandSwarmSpecs(
   paletteCount = 8,
 ): ExpandedFireworkSpec[] {
   const safePaletteCount = Math.max(1, paletteCount);
+
+  if (fw.isBarrage) {
+    const rng = createSeededRng(fw.seed);
+    const specs: ExpandedFireworkSpec[] = [];
+
+    // Act 1: 4 flanking festive rockets left & right
+    const flanks: Array<[number, number, number, ExpandedFireworkSpec['style'], number]> = [
+      [-9.2, 10.6, -7.2, 'star', 1],
+      [9.2, 10.8, -7.2, 'palm', 4],
+      [-5.6, 12.2, -8.4, 'chrysanthemum', 0],
+      [5.6, 12.4, -8.4, 'double-ring', 1],
+    ];
+    flanks.forEach(([x, y, z, style, pal], idx) => {
+      specs.push({
+        target: [x + (rng() - 0.5) * 0.8, y + (rng() - 0.5) * 0.6, z],
+        style,
+        paletteIndex: pal % safePaletteCount,
+        seed: (fw.seed ^ Math.imul(idx + 11, 0x85ebca6b)) >>> 0,
+        size: Number((0.92 + rng() * 0.28).toFixed(2)),
+        delaySec: Number((idx * 0.14 + rng() * 0.06).toFixed(3)),
+      });
+    });
+
+    // Act 2: Central grand "MERRY CHRISTMAS" text-burst shell hovering above the star
+    specs.push({
+      target: [0, 14.5, -6.5],
+      style: 'merry-christmas',
+      paletteIndex: 0,
+      seed: (fw.seed ^ 0xc2b2ae35) >>> 0,
+      size: 1.55,
+      delaySec: 0.72,
+      textLines: ['MERRY', 'CHRISTMAS'],
+    });
+
+    // Act 3: 6 cascading willow, heart, saturn & strobe finale shells framing the greeting
+    const finaleStyles: ExpandedFireworkSpec['style'][] = [
+      'willow',
+      'strobe-peony',
+      'heart',
+      'saturn',
+      'willow',
+      'star',
+    ];
+    for (let i = 0; i < finaleStyles.length; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const spread = 3.8 + Math.floor(i / 2) * 3.1 + (rng() - 0.5) * 0.9;
+      specs.push({
+        target: [
+          Number(clampNumber(side * spread, -13.5, 13.5).toFixed(2)),
+          Number((10.8 + rng() * 5.8).toFixed(2)),
+          Number((-6.5 - rng() * 4.5).toFixed(2)),
+        ],
+        style: finaleStyles[i],
+        paletteIndex: [0, 1, 4, 2, 0, 5][i] % safePaletteCount,
+        seed: (fw.seed ^ Math.imul(i + 37, 0x9e3779b1)) >>> 0,
+        size: Number((1.12 + rng() * 0.42).toFixed(2)),
+        delaySec: Number((1.22 + i * 0.14 + rng() * 0.08).toFixed(3)),
+      });
+    }
+
+    return specs.sort((a, b) => a.delaySec - b.delaySec);
+  }
+
   if (!fw.isSwarm) {
+    if (fw.style === 'merry-christmas') {
+      return [
+        {
+          target: [fw.target[0], Math.max(12.2, fw.target[1]), fw.target[2]],
+          style: 'merry-christmas',
+          paletteIndex: Math.abs(fw.paletteIndex) % safePaletteCount,
+          seed: fw.seed,
+          size: clampNumber(fw.size ?? 1.45, 1.25, 1.65),
+          delaySec: 0,
+          textLines: ['MERRY', 'CHRISTMAS'],
+        },
+      ];
+    }
     return [
       {
         target: [fw.target[0], fw.target[1], fw.target[2]],
@@ -218,10 +317,13 @@ export function expandSwarmSpecs(
   const count = Math.round(clampNumber(fw.swarmCount ?? 12, 2, 16));
   const climaxCount = Math.min(3, Math.max(2, Math.floor(count * 0.25)));
   const waveCount = count - climaxCount;
-  const spreadX = Math.max(6.5, Math.min(14, Math.abs(fw.target[0]) > 4 ? Math.abs(fw.target[0]) : 11.5));
+  const spreadX = Math.max(
+    6.5,
+    Math.min(14, Math.abs(fw.target[0]) > 4 ? Math.abs(fw.target[0]) : 11.5),
+  );
 
-  // Shuffle style indices deterministically so a swarm displays rich variety
-  const styleOrder = [...FIREWORK_STYLES];
+  // Shuffle abstract shapes deterministically so normal swarms showcase rich variety
+  const styleOrder = [...ABSTRACT_FIREWORK_STYLES];
   for (let i = styleOrder.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [styleOrder[i], styleOrder[j]] = [styleOrder[j], styleOrder[i]];

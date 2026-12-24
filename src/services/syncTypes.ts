@@ -1,6 +1,7 @@
 import type {
   ActivityLogItem,
   FireworkBroadcast,
+  PresencePeer,
   SharedMusicState,
   SharedOrnament,
 } from '../types/tree';
@@ -26,6 +27,8 @@ export interface TreeSyncAdapter {
   subscribeFireworks: (onFirework: (fw: FireworkBroadcast) => void) => () => void;
   broadcastFirework: (fw: FireworkBroadcast) => Promise<void>;
   subscribePresence: (onCount: (count: number) => void) => () => void;
+  subscribePresencePeers?: (onPeers: (peers: PresencePeer[]) => void) => () => void;
+  updatePresenceMeta?: (meta: { azimuth: number; name?: string }) => void;
   subscribeActivity: (onUpdate: (items: ActivityLogItem[]) => void) => () => void;
   addActivity: (item: ActivityLogItem) => Promise<void>;
   subscribeMusic: (onUpdate: (state: SharedMusicState | null) => void) => () => void;

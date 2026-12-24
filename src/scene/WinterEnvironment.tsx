@@ -28,9 +28,21 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
 const SNOWFLAKE_COUNT = 650;
 const STAR_COUNT = 620;
 
-export function WinterEnvironment() {
+interface WinterEnvironmentProps {
+  goldenMinuteRef?: React.MutableRefObject<number>;
+}
+
+const COOL_FOG = new THREE.Color('#060b16');
+const GOLDEN_FOG = new THREE.Color('#1d1322');
+const COOL_HEMI = new THREE.Color(0x8bb7ff);
+const GOLDEN_HEMI = new THREE.Color(0xfcd34d);
+
+export function WinterEnvironment({ goldenMinuteRef }: WinterEnvironmentProps) {
   const glowTex = useMemo(() => getGlowSpriteTexture(), []);
   const snowPointsRef = useRef<THREE.Points>(null);
+  const fogRef = useRef<THREE.FogExp2 | null>(null);
+  const hemiRef = useRef<THREE.HemisphereLight | null>(null);
+  const baseLightRef = useRef<THREE.PointLight | null>(null);
 
   const skyGeo = useMemo(() => new THREE.SphereGeometry(140, 24, 16), []);
   const skyMat = useMemo(
@@ -121,18 +133,32 @@ export function WinterEnvironment() {
       }
     }
     attr.needsUpdate = true;
+
+    // Smoothly shift atmosphere during Golden Minute milestones
+    const gm = goldenMinuteRef ? goldenMinuteRef.current : 0;
+    if (fogRef.current) {
+      fogRef.current.color.copy(COOL_FOG).lerp(GOLDEN_FOG, gm);
+      fogRef.current.density = 0.0145 + gm * 0.0025;
+    }
+    if (hemiRef.current) {
+      hemiRef.current.color.copy(COOL_HEMI).lerp(GOLDEN_HEMI, gm * 0.55);
+      hemiRef.current.intensity = 0.74 + gm * 0.28;
+    }
+    if (baseLightRef.current) {
+      baseLightRef.current.intensity = 2.6 + gm * 2.4;
+    }
   });
 
   return (
     <group>
       <color attach="background" args={['#050811']} />
-      <fogExp2 attach="fog" args={['#060b16', 0.0145]} />
+      <fogExp2 ref={fogRef} attach="fog" args={['#060b16', 0.0145]} />
 
       {/* Subtle Twilight Sky Gradient Dome */}
       <mesh geometry={skyGeo} material={skyMat} />
 
       {/* Lighting: Cool Moonlight + Warm Base Uplight */}
-      <hemisphereLight args={[0x8bb7ff, 0x1e293b, 0.74]} />
+      <hemisphereLight ref={hemiRef} args={[0x8bb7ff, 0x1e293b, 0.74]} />
       <directionalLight
         position={[10, 19, 11]}
         intensity={1.32}
@@ -147,7 +173,14 @@ export function WinterEnvironment() {
         shadow-camera-bottom={-8}
         shadow-bias={-0.0005}
       />
-      <pointLight position={[0, 1.4, 2.4]} color={0xffaa44} intensity={2.6} distance={14} decay={1.6} />
+      <pointLight
+        ref={baseLightRef}
+        position={[0, 1.4, 2.4]}
+        color={0xffaa44}
+        intensity={2.6}
+        distance={14}
+        decay={1.6}
+      />
 
       {/* Rolling Snowy Mound */}
       <mesh geometry={snowGroundGeo} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>

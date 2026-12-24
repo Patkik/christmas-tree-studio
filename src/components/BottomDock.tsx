@@ -1,27 +1,35 @@
-import { Crosshair, Plus, Sparkles, Zap } from 'lucide-react';
+import { ChevronUp, Crosshair, Plus, Sparkles, Zap } from 'lucide-react';
+import type { FireworkSelection } from '../types/tree';
 
 interface BottomDockProps {
   trayOpen: boolean;
+  pickerOpen: boolean;
+  selectedFireworkStyle: FireworkSelection;
   isPlacing: boolean;
   isAiming: boolean;
   swarmCoolingDown: boolean;
   onToggleDecorate: () => void;
   onLaunchFirework: () => void;
+  onTogglePicker: () => void;
   onLaunchSwarm: () => void;
   onToggleAim: () => void;
 }
 
 export function BottomDock({
   trayOpen,
+  pickerOpen,
+  selectedFireworkStyle,
   isPlacing,
   isAiming,
   swarmCoolingDown,
   onToggleDecorate,
   onLaunchFirework,
+  onTogglePicker,
   onLaunchSwarm,
   onToggleAim,
 }: BottomDockProps) {
   const decorateActive = trayOpen || isPlacing;
+  const customStyleActive = selectedFireworkStyle !== 'random';
 
   return (
     <nav
@@ -44,12 +52,12 @@ export function BottomDock({
           <span>Decorate</span>
         </button>
 
-        {/* Action 2: Firework split pill (Launch | Swarm | Aim) */}
+        {/* Action 2: Firework split pill (Launch | Picker | Swarm | Aim) */}
         <div className="studio-surface flex h-11 items-center overflow-hidden rounded-full shadow-xl">
           <button
             type="button"
             onClick={onLaunchFirework}
-            className="studio-btn flex h-full items-center gap-1.5 pl-3.5 pr-3 text-sm font-medium text-neutral-50 hover:bg-white/10 sm:gap-2 sm:pl-4 sm:pr-3.5"
+            className="studio-btn flex h-full items-center gap-1.5 pl-3.5 pr-2.5 text-sm font-medium text-neutral-50 hover:bg-white/10 sm:gap-2 sm:pl-4 sm:pr-3"
           >
             <Sparkles className="h-4 w-4 text-amber-300" aria-hidden="true" />
             <span>Firework</span>
@@ -59,6 +67,34 @@ export function BottomDock({
             >
               Space
             </kbd>
+          </button>
+
+          <span className="h-5 w-px bg-white/15" aria-hidden="true" />
+
+          <button
+            type="button"
+            onClick={onTogglePicker}
+            aria-expanded={pickerOpen}
+            aria-label="Choose firework style or Merry Christmas barrage"
+            title="Select firework style or Merry Christmas barrage"
+            className={`studio-btn relative flex h-full w-9 items-center justify-center sm:w-10 ${
+              pickerOpen
+                ? 'bg-white/15 text-white'
+                : customStyleActive
+                  ? 'bg-amber-400/12 text-amber-200 hover:bg-amber-400/20'
+                  : 'text-neutral-300 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <ChevronUp
+              className={`h-3.5 w-3.5 transition-transform ${pickerOpen ? 'rotate-180' : ''}`}
+              aria-hidden="true"
+            />
+            {customStyleActive && (
+              <span
+                className="absolute right-1.5 top-2 h-1.5 w-1.5 rounded-full bg-amber-300"
+                aria-hidden="true"
+              />
+            )}
           </button>
 
           <span className="h-5 w-px bg-white/15" aria-hidden="true" />

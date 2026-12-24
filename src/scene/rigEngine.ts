@@ -536,6 +536,7 @@ export function applyOrnamentBounce(
   const target = rig.boneMap.get(boneName) ?? rig.hangableBones[0];
   if (!target) return;
 
+  rig.root.updateMatrixWorld(true);
   target.velX += 1.45 * strength;
   target.velZ += Math.sin(target.azimuth * 3.1) * 0.72 * strength;
 
@@ -545,6 +546,20 @@ export function applyOrnamentBounce(
     if (parentState) {
       parentState.velX += 0.45 * strength;
       parentState.velZ += 0.25 * strength * Math.cos(target.azimuth);
+    }
+  }
+
+  // Tactile physics ripple to adjacent sibling branch bones
+  const originPos = new THREE.Vector3();
+  target.bone.getWorldPosition(originPos);
+  for (const candidate of rig.hangableBones) {
+    if (candidate === target) continue;
+    candidate.bone.getWorldPosition(TEMP_WORLD_POS);
+    const dist = originPos.distanceTo(TEMP_WORLD_POS);
+    if (dist < 3.4) {
+      const ripple = strength * 0.48 * (1 - dist / 3.4);
+      candidate.velX += ripple * 1.15;
+      candidate.velZ += ripple * Math.sin(candidate.azimuth * 2.3);
     }
   }
 }

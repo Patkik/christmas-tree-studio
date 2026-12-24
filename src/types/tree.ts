@@ -56,7 +56,8 @@ export type FireworkStyle =
   | 'spiral'
   | 'palm'
   | 'double-ring'
-  | 'strobe-peony';
+  | 'strobe-peony'
+  | 'merry-christmas';
 
 export const FIREWORK_STYLES: readonly FireworkStyle[] = [
   'chrysanthemum',
@@ -69,7 +70,23 @@ export const FIREWORK_STYLES: readonly FireworkStyle[] = [
   'palm',
   'double-ring',
   'strobe-peony',
+  'merry-christmas',
 ] as const;
+
+export const ABSTRACT_FIREWORK_STYLES: readonly Exclude<FireworkStyle, 'merry-christmas'>[] = [
+  'chrysanthemum',
+  'willow',
+  'saturn',
+  'crossette',
+  'heart',
+  'star',
+  'spiral',
+  'palm',
+  'double-ring',
+  'strobe-peony',
+] as const;
+
+export type FireworkSelection = 'random' | FireworkStyle;
 
 export interface FireworkBroadcast {
   id: string;
@@ -82,6 +99,8 @@ export interface FireworkBroadcast {
   size?: number;
   isSwarm?: boolean;
   swarmCount?: number;
+  isBarrage?: boolean;
+  comboCount?: number;
 }
 
 export interface ExpandedFireworkSpec {
@@ -91,9 +110,17 @@ export interface ExpandedFireworkSpec {
   seed: number;
   size: number;
   delaySec: number;
+  textLines?: readonly string[];
 }
 
-export type ActivityKind = 'firework' | 'swarm' | 'decorate' | 'remove' | 'music';
+export type ActivityKind =
+  | 'firework'
+  | 'swarm'
+  | 'decorate'
+  | 'remove'
+  | 'music'
+  | 'combo'
+  | 'milestone';
 
 export const ACTIVITY_KINDS: readonly ActivityKind[] = [
   'firework',
@@ -101,6 +128,8 @@ export const ACTIVITY_KINDS: readonly ActivityKind[] = [
   'decorate',
   'remove',
   'music',
+  'combo',
+  'milestone',
 ] as const;
 
 export interface ActivityLogItem {
@@ -109,6 +138,15 @@ export interface ActivityLogItem {
   action: string;
   kind: ActivityKind;
   createdAt: number;
+  ornamentId?: string;
+  comboCount?: number;
+}
+
+export interface PresencePeer {
+  clientId: string;
+  azimuth: number;
+  name?: string;
+  isSelf: boolean;
 }
 
 export interface SharedMusicState {

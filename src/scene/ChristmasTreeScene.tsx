@@ -1,35 +1,47 @@
 import { OrbitControls } from '@react-three/drei';
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import type { ComponentRef } from 'react';
 import * as THREE from 'three';
 import type {
   FireworkBroadcast,
   FireworkStyle,
   OrnamentType,
   PlacementDraft,
+  PresencePeer,
   SharedOrnament,
   SpringConfig,
 } from '../types/tree';
 import { RANDOM_PROP_TYPES } from '../types/tree';
 import { isTapWithinThreshold } from '../utils/validation';
 import { AttachedOrnament } from './AttachedOrnament';
+import { FireflyPresenceOrbits } from './FireflyPresenceOrbits';
 import { FireworksSystem } from './FireworksSystem';
 import { OrnamentMesh } from './OrnamentMesh';
 import {
   applyFireworkShockwave,
   applyOrnamentBounce,
   findNearestHangableBone,
+  resolveOrnamentBone,
   stepRigSprings,
   type RigHandle,
 } from './rigEngine';
 import { WinterEnvironment } from './WinterEnvironment';
 
+interface FocusRequest {
+  ornamentId: string;
+  nonce: number;
+}
+
 interface ChristmasTreeSceneProps {
   rig: RigHandle;
   ornaments: SharedOrnament[];
+  presencePeers: PresencePeer[];
   placementDraft: PlacementDraft | null;
   aimMode: boolean;
   selectedOrnamentId: string | null;
+  focusRequest: FocusRequest | null;
+  goldenMinuteActive: boolean;
   showSkeleton: boolean;
   springConfig: SpringConfig;
   fireworkQueueRef: React.MutableRefObject<FireworkBroadcast[]>;
@@ -42,15 +54,19 @@ interface ChristmasTreeSceneProps {
   onSelectOrnament: (ornament: SharedOrnament | null) => void;
   onFireworkLaunchAudio: (style: FireworkStyle) => void;
   onFireworkBoomAudio: (style: FireworkStyle, size: number) => void;
+  onCameraAzimuthChange?: (azimuth: number) => void;
   getMusicEnergy?: () => number;
 }
 
 export function ChristmasTreeScene({
   rig,
   ornaments,
+  presencePeers,
   placementDraft,
   aimMode,
   selectedOrnamentId,
+  focusRequest,
+  goldenMinuteActive,
   showSkeleton,
   springConfig,
   fireworkQueueRef,
@@ -59,13 +75,39 @@ export function ChristmasTreeScene({
   onSelectOrnament,
   onFireworkLaunchAudio,
   onFireworkBoomAudio,
+  onCameraAzimuthChange,
   getMusicEnergy,
 }: ChristmasTreeSceneProps) {
-  const { scene } = useThree();
+  const { scene, camera } = useThree();
+  const controlsRef = useRef<ComponentRef<typeof OrbitControls> | null>(null);
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const ghostGroupRef = useRef<THREE.Group | null>(null);
   const ghostActiveRef = useRef(false);
   const skeletonHelperRef = useRef<THREE.SkeletonHelper | null>(null);
+  const goldenMinuteRef = useRef(0);
+  const highlightMeshRef = useRef<THREE.Mesh | null>(null);
+  const lastAzimuthSentRef = useRef({ angle: 0, time: 0 });
+  const dollyRef = useRef<{
+    active: boolean;
+    elapsed: number;
+    duration: number;
+    startPos: THREE.Vector3;
+    endPos: THREE.Vector3;
+    startTarget: THREE.Vector3;
+    endTarget: THREE.Vector3;
+    highlightPos: THREE.Vector3;
+    highlightLife: number;
+  }>({
+    active: false,
+    elapsed: 0,
+    duration: 1.05,
+    startPos: new THREE.Vector3(),
+    endPos: new THREE.Vector3(),
+    startTarget: new THREE.Vector3(),
+    endTarget: new THREE.Vector3(),
+    highlightPos: new THREE.Vector3(),
+    highlightLife: 0,
+  });
 
   const skyGeo = useMemo(() => new THREE.SphereGeometry(36, 20, 14), []);
   const dummyObj = useMemo(() => new THREE.Object3D(), []);
@@ -112,11 +154,91 @@ export function ChristmasTreeScene({
     };
   }, [placementDraft, aimMode]);
 
-  // Step damped bone spring solver + twinkle instanced fairy lights
+  // Trigger smooth camera dolly & rim highlight when focusing a deep-linked ornament
+  useEffect(() => {
+    if (!focusRequest) return;
+    const orn = ornaments.find((o) => o.id === focusRequest.ornamentId);
+    if (!orn || !controlsRef.current) return;
+
+    rig.root.updateMatrixWorld(true);
+    const resolved = resolveOrnamentBone(rig, orn.boneName, orn.localPosition);
+    const worldTarget = new THREE.Vector3(
+      resolved.localPosition[0],
+      resolved.localPosition[1],
+      resolved.localPosition[2],
+    );
+    resolved.boneState.bone.localToWorld(worldTarget);
+    // Offset slightly down along hanging thread toward ornament center
+    worldTarget.y -= 0.25;
+
+    const radial = new THREE.Vector3(worldTarget.x, 0, worldTarget.z);
+    if (radial.lengthSq() > 0.001) radial.normalize();
+    else radial.set(0, 0, 1);
+
+    const dolly = dollyRef.current;
+    dolly.active = true;
+    dolly.elapsed = 0;
+    dolly.startPos.copy(camera.position);
+    dolly.endPos.copy(worldTarget).addScaledVector(radial, 4.4);
+    dolly.endPos.y = Math.max(2.2, worldTarget.y + 0.65);
+    dolly.startTarget.copy(controlsRef.current.target);
+    dolly.endTarget.copy(worldTarget);
+    dolly.highlightPos.copy(worldTarget);
+    dolly.highlightLife = 3.2;
+  }, [focusRequest, ornaments, rig, camera]);
+
+  // Step damped bone spring solver + twinkle instanced fairy lights + dolly + golden minute
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const elapsed = state.clock.elapsedTime;
     stepRigSprings(rig, dt, elapsed, springConfig);
+
+    // Smooth Golden Minute atmosphere blend
+    const gmTarget = goldenMinuteActive ? 1 : 0;
+    goldenMinuteRef.current = THREE.MathUtils.lerp(
+      goldenMinuteRef.current,
+      gmTarget,
+      Math.min(1, dt * 1.4),
+    );
+
+    // Smooth deep-link camera dolly
+    const dolly = dollyRef.current;
+    if (dolly.active && controlsRef.current) {
+      dolly.elapsed += dt;
+      const t = Math.min(1, dolly.elapsed / dolly.duration);
+      const ease = 1 - Math.pow(1 - t, 3);
+      camera.position.lerpVectors(dolly.startPos, dolly.endPos, ease);
+      controlsRef.current.target.lerpVectors(dolly.startTarget, dolly.endTarget, ease);
+      controlsRef.current.update();
+      if (t >= 1) dolly.active = false;
+    }
+
+    // Pulse warm golden highlight ring around focused ornament
+    if (highlightMeshRef.current) {
+      if (dolly.highlightLife > 0) {
+        dolly.highlightLife = Math.max(0, dolly.highlightLife - dt);
+        highlightMeshRef.current.visible = true;
+        highlightMeshRef.current.position.copy(dolly.highlightPos);
+        highlightMeshRef.current.lookAt(camera.position);
+        const pulse = 1 + 0.14 * Math.sin(elapsed * 7);
+        highlightMeshRef.current.scale.setScalar(pulse);
+        const mat = highlightMeshRef.current.material as THREE.MeshBasicMaterial;
+        mat.opacity = Math.min(0.9, dolly.highlightLife * 0.55);
+      } else {
+        highlightMeshRef.current.visible = false;
+      }
+    }
+
+    // Broadcast local camera azimuth for Firefly Presence Orbits (throttled)
+    if (onCameraAzimuthChange) {
+      const az = Math.atan2(camera.position.x, camera.position.z);
+      const prev = lastAzimuthSentRef.current;
+      if (elapsed - prev.time > 1.5 && Math.abs(az - prev.angle) > 0.2) {
+        prev.angle = az;
+        prev.time = elapsed;
+        onCameraAzimuthChange(az);
+      }
+    }
 
     // Update instanced fairy lights with minimal CPU & subtle live music beat pulse
     const beatEnergy = getMusicEnergy ? getMusicEnergy() : 0;
@@ -267,19 +389,38 @@ export function ChristmasTreeScene({
 
   return (
     <>
-      <WinterEnvironment />
+      <WinterEnvironment goldenMinuteRef={goldenMinuteRef} />
 
       <OrbitControls
+        ref={controlsRef}
         makeDefault
         enableDamping
         dampingFactor={0.06}
         enablePan={false}
         minPolarAngle={0.18}
         maxPolarAngle={Math.PI * 0.485}
-        minDistance={5.5}
+        minDistance={3.8}
         maxDistance={32}
         target={[0, 4.4, 0]}
+        onStart={() => {
+          dollyRef.current.active = false;
+        }}
       />
+
+      {/* Active Visitor Firefly Presence Orbits */}
+      <FireflyPresenceOrbits peers={presencePeers} />
+
+      {/* Warm Rim Highlight Ring for Deep-Linked Focus */}
+      <mesh ref={highlightMeshRef} visible={false}>
+        <torusGeometry args={[0.56, 0.032, 10, 32]} />
+        <meshBasicMaterial
+          color={0xfde68a}
+          transparent
+          opacity={0.85}
+          blending={THREE.AdditiveBlending}
+          depthTest={false}
+        />
+      </mesh>
 
       {/* Active Rigged Christmas Tree (Procedural or Custom Blender .GLB) */}
       <primitive

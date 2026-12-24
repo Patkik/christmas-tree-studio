@@ -6,6 +6,7 @@ import type {
   FireworkBroadcast,
   FireworkStyle,
 } from '../types/tree';
+import { sampleTextSparkPoints } from '../utils/fireworkText';
 import { createSeededRng, expandSwarmSpecs } from '../utils/validation';
 import { getGlowSpriteTexture } from './ornamentAssets';
 
@@ -22,7 +23,7 @@ export const FIREWORK_PALETTES: readonly [number, number, number][] = [
 ];
 
 const LIGHT_POOL_SIZE = 4;
-const MAX_ACTIVE_BURSTS = 18;
+const MAX_ACTIVE_BURSTS = 22;
 
 interface ActiveRocket {
   start: THREE.Vector3;
@@ -36,6 +37,7 @@ interface ActiveRocket {
   palette: [number, number, number];
   seed: number;
   size: number;
+  textLines?: readonly string[];
   head: THREE.Sprite;
   trail: THREE.Line;
   trailPositions: Float32Array;
@@ -77,7 +79,7 @@ interface FireworksSystemProps {
 }
 
 export function FireworksSystem({ queueRef, onLaunch, onDetonate }: FireworksSystemProps) {
-  const { scene } = useThree();
+  const { scene, camera } = useThree();
   const glowTex = useMemo(() => getGlowSpriteTexture(), []);
 
   const scheduledRef = useRef<ExpandedFireworkSpec[]>([]);
@@ -193,6 +195,7 @@ export function FireworksSystem({ queueRef, onLaunch, onDetonate }: FireworksSys
       palette,
       seed: spec.seed,
       size,
+      textLines: spec.textLines,
       head,
       trail,
       trailPositions,
@@ -249,10 +252,28 @@ export function FireworksSystem({ queueRef, onLaunch, onDetonate }: FireworksSys
       palm: 112,
       'double-ring': 128,
       'strobe-peony': 142,
+      'merry-christmas': 280,
     };
-    const primaryCount = Math.round(baseCounts[style] * densityScale);
+    const isTextShell = style === 'merry-christmas';
+    const textPoints = isTextShell
+      ? sampleTextSparkPoints(rocket.textLines ?? ['MERRY', 'CHRISTMAS'], 280)
+      : [];
+    const primaryCount = isTextShell
+      ? Math.max(1, textPoints.length)
+      : Math.round(baseCounts[style] * densityScale);
     const maxParticles = style === 'crossette' ? primaryCount * 3 : primaryCount;
     const particles: BurstParticle[] = [];
+
+    // Face text greeting squarely toward viewer's current camera angle so it's always readable
+    const camAngle = Math.atan2(camera.position.x - origin.x, camera.position.z - origin.z);
+    const camFacingQuat = new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      camAngle,
+    );
+
+    const goldLine = new THREE.Color(0xfde68a);
+    const crimsonLine = new THREE.Color(0xfb7185);
+    const emeraldGlow = new THREE.Color(0x6ee7b7);
 
     for (let i = 0; i < primaryCount; i++) {
       const vel = new THREE.Vector3();
@@ -261,6 +282,16 @@ export function FireworksSystem({ queueRef, onLaunch, onDetonate }: FireworksSys
       let isStrobe = style === 'strobe-peony';
 
       switch (style) {
+        case 'merry-christmas': {
+          const tp = textPoints[i];
+          vel.set(tp.x * 8.2 * size, tp.y * 5.6 * size, (rng() - 0.5) * 0.35);
+          vel.applyQuaternion(camFacingQuat);
+          col = tp.lineIndex === 0 ? goldLine : i % 3 === 0 ? emeraldGlow : crimsonLine;
+          endCol = tp.lineIndex === 0 ? cCore : goldLine;
+          isStrobe = i % 3 === 0;
+          break;
+        }
+
         case 'saturn': {
           if (i < primaryCount * 0.52) {
             const u = rng();
@@ -551,13 +582,15 @@ export function FireworksSystem({ queueRef, onLaunch, onDetonate }: FireworksSys
       particles,
       age: 0,
       maxAge:
-        style === 'willow' || style === 'palm'
-          ? 2.65
-          : style === 'crossette' || style === 'strobe-peony'
-            ? 2.2
-            : 1.9,
-      gravity: style === 'willow' || style === 'palm' ? 4.5 : 3.0,
-      drag: style === 'willow' || style === 'palm' ? 0.967 : 0.954,
+        style === 'merry-christmas'
+          ? 3.1
+          : style === 'willow' || style === 'palm'
+            ? 2.65
+            : style === 'crossette' || style === 'strobe-peony'
+              ? 2.2
+              : 1.9,
+      gravity: style === 'merry-christmas' ? 0.38 : style === 'willow' || style === 'palm' ? 4.5 : 3.0,
+      drag: style === 'merry-christmas' ? 0.935 : style === 'willow' || style === 'palm' ? 0.967 : 0.954,
       size,
       streaks,
       tips,
@@ -690,7 +723,10 @@ export function FireworksSystem({ queueRef, onLaunch, onDetonate }: FireworksSys
       const tPos = tPosAttr.array as Float32Array;
       const tCol = tColAttr.array as Float32Array;
 
-      const streakTailFactor = (b.style === 'willow' || b.style === 'palm' ? 0.25 : 0.145) * Math.min(1.25, b.size);
+      const streakTailFactor =
+        b.style === 'merry-christmas'
+          ? 0.045
+          : (b.style === 'willow' || b.style === 'palm' ? 0.25 : 0.145) * Math.min(1.25, b.size);
       const baseAlpha = Math.max(0, 1 - Math.pow(life, 1.48));
       const hotMix = Math.max(0, 1 - life * 3.8);
 

@@ -39,6 +39,12 @@ describe('rigEngine', () => {
       applyOrnamentBounce(rig, targetBranch.bone.name, 1.0);
       expect(Math.abs(targetBranch.velX) + Math.abs(targetBranch.velZ)).toBeGreaterThan(0.5);
 
+      // Verify tactile ripple propagated to adjacent branch bones
+      const rippledSiblings = rig.hangableBones.filter(
+        (b) => b !== targetBranch && Math.hypot(b.velX, b.velZ) > 0.05,
+      );
+      expect(rippledSiblings.length).toBeGreaterThanOrEqual(1);
+
       stepRigSprings(rig, 5, 0, DEFAULT_SPRING_CONFIG); // dt must be clamped <= 0.05
       expect(Math.abs(targetBranch.angleX)).toBeLessThan(0.4);
       expect(Math.abs(targetBranch.angleZ)).toBeLessThan(0.4);

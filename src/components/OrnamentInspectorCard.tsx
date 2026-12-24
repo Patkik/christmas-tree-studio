@@ -2,15 +2,19 @@ import {
   Bell,
   CandyCane,
   Cat,
+  Check,
   Disc3,
   Gift,
   Image as ImageIcon,
+  Link2,
   Rocket,
   Shuffle,
   Trash2,
   X,
 } from 'lucide-react';
+import { useState } from 'react';
 import type { OrnamentType, SharedOrnament } from '../types/tree';
+import { buildFocusShareUrl } from '../utils/coopAndBookmarks';
 import { formatRelativeTime } from '../utils/validation';
 
 interface OrnamentInspectorCardProps {
@@ -62,8 +66,25 @@ export function OrnamentInspectorCard({
   onRemove,
   onClose,
 }: OrnamentInspectorCardProps) {
+  const [copiedLink, setCopiedLink] = useState(false);
   const isPhoto = Boolean(ornament.imageDataUrl);
   const relTime = formatRelativeTime(ornament.createdAt);
+
+  const handleCopyDeepLink = async () => {
+    const link = buildFocusShareUrl(window.location.href, ornament.id);
+    try {
+      await navigator.clipboard.writeText(link);
+    } catch {
+      const input = document.createElement('input');
+      input.value = link;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand('copy');
+      document.body.removeChild(input);
+    }
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 1800);
+  };
 
   return (
     <aside
@@ -122,16 +143,36 @@ export function OrnamentInspectorCard({
           <span className="shrink-0 tabular-nums">{relTime}</span>
         </div>
 
-        {canRemove && (
+        <div className="mt-0.5 flex items-center gap-2">
           <button
             type="button"
-            onClick={() => onRemove(ornament.id)}
-            className="studio-btn mt-0.5 flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 text-xs font-medium text-rose-200 hover:bg-rose-500/25 hover:text-rose-100"
+            onClick={handleCopyDeepLink}
+            className="studio-btn flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 text-xs font-medium text-neutral-200 hover:border-white/30 hover:bg-white/10 hover:text-white"
           >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            Remove
+            {copiedLink ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                <span className="text-emerald-300">Copied</span>
+              </>
+            ) : (
+              <>
+                <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Copy Link
+              </>
+            )}
           </button>
-        )}
+
+          {canRemove && (
+            <button
+              type="button"
+              onClick={() => onRemove(ornament.id)}
+              className="studio-btn flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 text-xs font-medium text-rose-200 hover:bg-rose-500/25 hover:text-rose-100"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Remove
+            </button>
+          )}
+        </div>
       </div>
     </aside>
   );

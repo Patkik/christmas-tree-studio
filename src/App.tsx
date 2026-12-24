@@ -7,6 +7,7 @@ import { ActivityFeed } from './components/ActivityFeed';
 import { BottomDock } from './components/BottomDock';
 import { DebugRigPanel } from './components/DebugRigPanel';
 import { DecorateTray } from './components/DecorateTray';
+import { FireworkPickerPopover } from './components/FireworkPickerPopover';
 import { MusicPlayerPill } from './components/MusicPlayerPill';
 import { NamePromptModal } from './components/NamePromptModal';
 import { OrnamentInspectorCard } from './components/OrnamentInspectorCard';
@@ -22,21 +23,24 @@ import { parseUploadedGlb, tryLoadDefaultGlb } from './scene/treeLoader';
 import { createSyncAdapter } from './services/createSyncAdapter';
 import type { SyncStatus } from './services/syncTypes';
 import {
+  ABSTRACT_FIREWORK_STYLES,
   DEFAULT_SPRING_CONFIG,
-  FIREWORK_STYLES,
   MAX_ACTIVITY_ITEMS,
   MAX_MUSIC_FILE_BYTES,
   RANDOM_PROP_TYPES,
   type ActivityKind,
   type ActivityLogItem,
   type FireworkBroadcast,
+  type FireworkSelection,
   type FireworkStyle,
   type OrnamentType,
   type PlacementDraft,
+  type PresencePeer,
   type SharedMusicState,
   type SharedOrnament,
   type SpringConfig,
 } from './types/tree';
+import { ComboVolleyTracker, getMilestoneKey } from './utils/coopAndBookmarks';
 import {
   cleanTrackTitle,
   computeSyncedPlaybackPosition,
@@ -99,6 +103,7 @@ export function App() {
 
   const [ornaments, setOrnaments] = useState<SharedOrnament[]>([]);
   const [activityItems, setActivityItems] = useState<ActivityLogItem[]>([]);
+  const [presencePeers, setPresencePeers] = useState<PresencePeer[]>([]);
   const [musicState, setMusicState] = useState<SharedMusicState | null>(null);
   const musicStateRef = useRef<SharedMusicState | null>(null);
   musicStateRef.current = musicState;
@@ -113,10 +118,18 @@ export function App() {
   const [muted, setMuted] = useState(false);
 
   const [trayOpen, setTrayOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [selectedFireworkStyle, setSelectedFireworkStyle] =
+    useState<FireworkSelection>('random');
   const [placementDraft, setPlacementDraft] = useState<PlacementDraft | null>(null);
   const [aimMode, setAimMode] = useState(false);
   const [selectedOrnamentId, setSelectedOrnamentId] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ ornamentId: string; nonce: number } | null>(
+    null,
+  );
   const [swarmCoolingDown, setSwarmCoolingDown] = useState(false);
+  const [comboFlash, setComboFlash] = useState(false);
+  const [goldenMinuteActive, setGoldenMinuteActive] = useState(false);
 
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [springConfig, setSpringConfig] = useState<SpringConfig>(DEFAULT_SPRING_CONFIG);
@@ -133,6 +146,12 @@ export function App() {
   const fireworkQueueRef = useRef<FireworkBroadcast[]>([]);
   const localPlacedIdsRef = useRef<Set<string>>(new Set());
   const swarmCooldownTimerRef = useRef<number | null>(null);
+  const comboTrackerRef = useRef<ComboVolleyTracker>(new ComboVolleyTracker(2500));
+  const comboFlashTimerRef = useRef<number | null>(null);
+  const goldenTimerRef = useRef<number | null>(null);
+  const lastMilestoneKeyRef = useRef<string | null>(null);
+  const deepLinkAppliedRef = useRef(false);
+  const initialFocusId = useMemo(() => urlParams.get('focus')?.trim() || null, [urlParams]);
 
   const handleAuthorNameChange = useCallback((name: string) => {
     setAuthorName(name);
@@ -154,14 +173,20 @@ export function App() {
   );
 
   const logActivity = useCallback(
-    (kind: ActivityKind, action: string) => {
-      const actor = authorName.trim() || 'Guest';
+    (
+      kind: ActivityKind,
+      action: string,
+      extras?: { ornamentId?: string; comboCount?: number; actorOverride?: string },
+    ) => {
+      const actor = extras?.actorOverride ?? (authorName.trim() || 'Guest');
       const item: ActivityLogItem = {
         id: makeRandomId('act'),
         actorName: actor,
         action,
         kind,
         createdAt: Date.now(),
+        ...(extras?.ornamentId ? { ornamentId: extras.ornamentId } : {}),
+        ...(extras?.comboCount !== undefined ? { comboCount: extras.comboCount } : {}),
       };
       setActivityItems((prev) =>
         [item, ...prev.filter((p) => p.id !== item.id)]
@@ -171,6 +196,88 @@ export function App() {
       void syncAdapterRef.current?.addActivity(item);
     },
     [authorName],
+  );
+
+  const handleComboCheck = useCallback(
+    (fw: FireworkBroadcast) => {
+      if (fw.comboCount || fw.isBarrage) return;
+      const combo = comboTrackerRef.current.record(fw);
+      if (!combo) return;
+
+      // Trigger subtle screen-edge flash + deterministic upgraded finale burst
+      setComboFlash(true);
+      if (comboFlashTimerRef.current !== null) {
+        window.clearTimeout(comboFlashTimerRef.current);
+      }
+      comboFlashTimerRef.current = window.setTimeout(() => {
+        setComboFlash(false);
+        comboFlashTimerRef.current = null;
+      }, 650);
+
+      holidayAudio.playComboChime(combo.comboCount);
+      fireworkQueueRef.current.push({
+        id: makeRandomId('fw_combo'),
+        target: combo.target,
+        style: 'double-ring',
+        paletteIndex: combo.comboCount % FIREWORK_PALETTES.length,
+        seed: combo.mergedSeed,
+        senderId: 'combo',
+        createdAt: Date.now(),
+        isSwarm: true,
+        swarmCount: Math.min(10, 4 + combo.comboCount * 2),
+        comboCount: combo.comboCount,
+      });
+
+      const localEntry: ActivityLogItem = {
+        id: makeRandomId('act_combo'),
+        actorName: 'Co-op',
+        action: 'burst ignited!',
+        kind: 'combo',
+        comboCount: combo.comboCount,
+        createdAt: Date.now(),
+      };
+      setActivityItems((prev) =>
+        [localEntry, ...prev].sort((a, b) => b.createdAt - a.createdAt).slice(0, MAX_ACTIVITY_ITEMS),
+      );
+    },
+    [],
+  );
+
+  const triggerGoldenMinute = useCallback(
+    (label = 'Golden Minute finale!') => {
+      setGoldenMinuteActive(true);
+      if (goldenTimerRef.current !== null) {
+        window.clearTimeout(goldenTimerRef.current);
+      }
+      goldenTimerRef.current = window.setTimeout(() => {
+        setGoldenMinuteActive(false);
+        goldenTimerRef.current = null;
+      }, 12_000);
+
+      holidayAudio.playComboChime(3);
+      fireworkQueueRef.current.push({
+        id: makeRandomId('fw_gm'),
+        target: [0, 14.5, -6.5],
+        style: 'merry-christmas',
+        paletteIndex: 0,
+        seed: Math.floor(Date.now() / 60_000) ^ 0x20261225,
+        senderId: 'milestone',
+        createdAt: Date.now(),
+        isBarrage: true,
+      });
+
+      const entry: ActivityLogItem = {
+        id: makeRandomId('act_gm'),
+        actorName: 'Sky',
+        action: label,
+        kind: 'milestone',
+        createdAt: Date.now(),
+      };
+      setActivityItems((prev) =>
+        [entry, ...prev].sort((a, b) => b.createdAt - a.createdAt).slice(0, MAX_ACTIVITY_ITEMS),
+      );
+    },
+    [],
   );
 
   // Attempt to swap in /models/christmas_tree.glb if present
@@ -197,15 +304,50 @@ export function App() {
     };
   }, []);
 
-  // Dispose active rig and cooldown timer on unmount
+  // Dispose active rig and timers on unmount
   useEffect(() => {
     return () => {
       rigRef.current.dispose();
       if (swarmCooldownTimerRef.current !== null) {
         window.clearTimeout(swarmCooldownTimerRef.current);
       }
+      if (comboFlashTimerRef.current !== null) {
+        window.clearTimeout(comboFlashTimerRef.current);
+      }
+      if (goldenTimerRef.current !== null) {
+        window.clearTimeout(goldenTimerRef.current);
+      }
     };
   }, []);
+
+  // Synchronized Milestone Salvo timer (top-of-hour & midnight via skew-corrected server time)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const nowMs = syncAdapterRef.current?.getServerNowMs?.() ?? Date.now();
+      const milestone = getMilestoneKey(nowMs);
+      if (!milestone || lastMilestoneKeyRef.current === milestone.key) return;
+      lastMilestoneKeyRef.current = milestone.key;
+      triggerGoldenMinute(
+        milestone.isMidnight ? 'Midnight Merry Christmas!' : 'Golden Minute finale!',
+      );
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [triggerGoldenMinute]);
+
+  // Auto-focus deep-linked ?focus=<ornamentId> once ornaments arrive
+  useEffect(() => {
+    if (!initialFocusId || deepLinkAppliedRef.current || ornaments.length === 0) return;
+    if (!ornaments.some((o) => o.id === initialFocusId)) return;
+    deepLinkAppliedRef.current = true;
+    setSelectedOrnamentId(initialFocusId);
+    setFocusRequest({ ornamentId: initialFocusId, nonce: Date.now() });
+  }, [initialFocusId, ornaments]);
+
+  // Push display name updates into presence metadata for Firefly Presence Orbits
+  useEffect(() => {
+    if (!hasConfirmedName) return;
+    syncAdapterRef.current?.updatePresenceMeta?.({ azimuth: 0, name: authorName });
+  }, [hasConfirmedName, authorName]);
 
   const getServerNowMs = useCallback(() => {
     return syncAdapterRef.current?.getServerNowMs?.() ?? Date.now();
@@ -235,10 +377,15 @@ export function App() {
 
     const unsubFireworks = adapter.subscribeFireworks((fw) => {
       fireworkQueueRef.current.push(fw);
+      handleComboCheck(fw);
     });
 
     const unsubPresence = adapter.subscribePresence((count) => {
       setOnlineCount(Math.max(1, count));
+    });
+
+    const unsubPeers = adapter.subscribePresencePeers?.((peers) => {
+      setPresencePeers(peers);
     });
 
     const unsubActivity = adapter.subscribeActivity((incoming) => {
@@ -283,6 +430,7 @@ export function App() {
       unsubOrnaments();
       unsubFireworks();
       unsubPresence();
+      unsubPeers?.();
       unsubActivity();
       unsubMusic();
       adapter.dispose?.();
@@ -290,21 +438,25 @@ export function App() {
         syncAdapterRef.current = null;
       }
     };
-  }, [roomId]);
+  }, [roomId, handleComboCheck]);
 
   const launchFirework = useCallback(
     (explicitTarget?: [number, number, number]) => {
       const aspect =
         typeof window !== 'undefined' ? window.innerWidth / Math.max(1, window.innerHeight) : 1.6;
       const spreadX = Math.min(14, Math.max(4.8, aspect * 7.2));
-      const target: [number, number, number] = explicitTarget ?? [
-        Number(((Math.random() - 0.5) * spreadX).toFixed(2)),
-        Number((10.0 + Math.random() * 6.8).toFixed(2)),
-        Number((-4.5 - Math.random() * 8.5).toFixed(2)),
-      ];
       const style: FireworkStyle =
-        FIREWORK_STYLES[Math.floor(Math.random() * FIREWORK_STYLES.length)];
-      const size = Number((0.68 + Math.random() * 0.92).toFixed(2));
+        selectedFireworkStyle === 'random'
+          ? ABSTRACT_FIREWORK_STYLES[Math.floor(Math.random() * ABSTRACT_FIREWORK_STYLES.length)]
+          : selectedFireworkStyle;
+      const target: [number, number, number] = explicitTarget ?? [
+        Number((style === 'merry-christmas' ? 0 : (Math.random() - 0.5) * spreadX).toFixed(2)),
+        Number((style === 'merry-christmas' ? 14.2 : 10.0 + Math.random() * 6.8).toFixed(2)),
+        Number((style === 'merry-christmas' ? -6.5 : -4.5 - Math.random() * 8.5).toFixed(2)),
+      ];
+      const size = Number(
+        (style === 'merry-christmas' ? 1.45 : 0.68 + Math.random() * 0.92).toFixed(2),
+      );
       const fw: FireworkBroadcast = {
         id: makeRandomId('fw'),
         target,
@@ -316,10 +468,18 @@ export function App() {
         size,
       };
       fireworkQueueRef.current.push(fw);
+      handleComboCheck(fw);
       void syncAdapterRef.current?.broadcastFirework(fw);
-      logActivity('firework', explicitTarget ? 'aimed a firework' : 'used fireworks');
+      logActivity(
+        'firework',
+        style === 'merry-christmas'
+          ? 'lit Merry Christmas'
+          : explicitTarget
+            ? 'aimed a firework'
+            : 'used fireworks',
+      );
     },
-    [logActivity],
+    [selectedFireworkStyle, handleComboCheck, logActivity],
   );
 
   const launchSwarm = useCallback(() => {
@@ -331,7 +491,7 @@ export function App() {
     const fw: FireworkBroadcast = {
       id: makeRandomId('fw_swarm'),
       target: [spreadX, 13.0, -7.5],
-      style: FIREWORK_STYLES[Math.floor(Math.random() * FIREWORK_STYLES.length)],
+      style: ABSTRACT_FIREWORK_STYLES[Math.floor(Math.random() * ABSTRACT_FIREWORK_STYLES.length)],
       paletteIndex: Math.floor(Math.random() * FIREWORK_PALETTES.length),
       seed: Math.floor(Math.random() * 0x7fffffff),
       senderId: syncAdapterRef.current?.clientId ?? 'local',
@@ -352,6 +512,35 @@ export function App() {
     fireworkQueueRef.current.push(fw);
     void syncAdapterRef.current?.broadcastFirework(fw);
     logActivity('swarm', 'unleashed a firework swarm');
+  }, [swarmCoolingDown, logActivity]);
+
+  const launchMerryChristmasBarrage = useCallback(() => {
+    if (swarmCoolingDown) return;
+    setPickerOpen(false);
+    setSwarmCoolingDown(true);
+    if (swarmCooldownTimerRef.current !== null) {
+      window.clearTimeout(swarmCooldownTimerRef.current);
+    }
+    swarmCooldownTimerRef.current = window.setTimeout(() => {
+      setSwarmCoolingDown(false);
+      swarmCooldownTimerRef.current = null;
+    }, SWARM_COOLDOWN_MS);
+
+    const fw: FireworkBroadcast = {
+      id: makeRandomId('fw_barrage'),
+      target: [0, 14.5, -6.5],
+      style: 'merry-christmas',
+      paletteIndex: 0,
+      seed: Math.floor(Math.random() * 0x7fffffff),
+      senderId: syncAdapterRef.current?.clientId ?? 'local',
+      createdAt: Date.now(),
+      isBarrage: true,
+    };
+
+    fireworkQueueRef.current.push(fw);
+    holidayAudio.playComboChime(3);
+    void syncAdapterRef.current?.broadcastFirework(fw);
+    logActivity('swarm', 'launched Merry Xmas barrage');
   }, [swarmCoolingDown, logActivity]);
 
   // Welcome firework once on initial load
@@ -387,6 +576,7 @@ export function App() {
         setPlacementDraft(null);
         setAimMode(false);
         setTrayOpen(false);
+        setPickerOpen(false);
         setSelectedOrnamentId(null);
         return;
       }
@@ -575,12 +765,21 @@ export function App() {
       return;
     }
     setAimMode(false);
+    setPickerOpen(false);
     setSelectedOrnamentId(null);
     setTrayOpen((prev) => !prev);
   }, [placementDraft]);
 
+  const handleTogglePicker = useCallback(() => {
+    setTrayOpen(false);
+    setPlacementDraft(null);
+    setSelectedOrnamentId(null);
+    setPickerOpen((prev) => !prev);
+  }, []);
+
   const handleToggleAim = useCallback(() => {
     setTrayOpen(false);
+    setPickerOpen(false);
     setPlacementDraft(null);
     setSelectedOrnamentId(null);
     setAimMode((prev) => !prev);
@@ -632,10 +831,17 @@ export function App() {
       holidayAudio.playHangChime(0.92 + Math.random() * 0.28);
       setPlacementDraft(null);
       void syncAdapterRef.current?.addOrnament(ornament);
-      logActivity('decorate', `hung a ${ORNAMENT_LABELS[resolvedType]}`);
+      logActivity('decorate', `hung a ${ORNAMENT_LABELS[resolvedType]}`, {
+        ornamentId: ornament.id,
+      });
     },
     [placementDraft, authorName, ownerToken, logActivity],
   );
+
+  const handleFocusOrnament = useCallback((ornamentId: string) => {
+    setSelectedOrnamentId(ornamentId);
+    setFocusRequest({ ornamentId, nonce: Date.now() });
+  }, []);
 
   const handleRemoveOrnament = useCallback(
     (id: string) => {
@@ -665,7 +871,13 @@ export function App() {
     [ornaments, selectedOrnamentId],
   );
 
-  const promptMode = placementDraft ? 'place' : aimMode ? 'aim' : 'none';
+  const promptMode = placementDraft
+    ? 'place'
+    : aimMode
+      ? 'aim'
+      : goldenMinuteActive
+        ? 'milestone'
+        : 'none';
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-[#050811]">
@@ -679,9 +891,12 @@ export function App() {
         <ChristmasTreeScene
           rig={rig}
           ornaments={ornaments}
+          presencePeers={presencePeers}
           placementDraft={placementDraft}
           aimMode={aimMode}
           selectedOrnamentId={selectedOrnamentId}
+          focusRequest={focusRequest}
+          goldenMinuteActive={goldenMinuteActive}
           showSkeleton={isDebug && showSkeleton}
           springConfig={springConfig}
           fireworkQueueRef={fireworkQueueRef}
@@ -690,9 +905,23 @@ export function App() {
           onSelectOrnament={(orn) => setSelectedOrnamentId(orn ? orn.id : null)}
           onFireworkLaunchAudio={() => holidayAudio.playRocketLaunch()}
           onFireworkBoomAudio={(style, size) => holidayAudio.playFireworkBurst(style, size)}
+          onCameraAzimuthChange={(az) =>
+            syncAdapterRef.current?.updatePresenceMeta?.({ azimuth: az, name: authorName })
+          }
           getMusicEnergy={() => liveMusicPlayer.getEnergy()}
         />
       </Canvas>
+
+      {/* Subtle golden screen-edge flash vignette for Co-op Combo Volleys */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 z-10 transition-opacity duration-500 ${
+          comboFlash ? 'opacity-100' : 'opacity-0'
+        }`}
+        style={{
+          boxShadow: 'inset 0 0 90px 18px rgba(251, 191, 36, 0.32)',
+        }}
+      />
 
       {/* Hidden file input for live music upload */}
       <input
@@ -727,7 +956,7 @@ export function App() {
       />
 
       {/* Minimal Live Activity Feed */}
-      <ActivityFeed items={activityItems} />
+      <ActivityFeed items={activityItems} onFocusOrnament={handleFocusOrnament} />
 
       {/* Live Room Music Pill */}
       <MusicPlayerPill
@@ -770,14 +999,31 @@ export function App() {
         />
       )}
 
+      {/* Compact Firework Picker Popover */}
+      {pickerOpen && (
+        <FireworkPickerPopover
+          selected={selectedFireworkStyle}
+          barrageCoolingDown={swarmCoolingDown}
+          onSelect={(style) => {
+            setSelectedFireworkStyle(style);
+            setPickerOpen(false);
+          }}
+          onLaunchBarrage={launchMerryChristmasBarrage}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
+
       {/* Centered Floating Bottom Dock */}
       <BottomDock
         trayOpen={trayOpen}
+        pickerOpen={pickerOpen}
+        selectedFireworkStyle={selectedFireworkStyle}
         isPlacing={Boolean(placementDraft)}
         isAiming={aimMode}
         swarmCoolingDown={swarmCoolingDown}
         onToggleDecorate={handleToggleDecorate}
         onLaunchFirework={() => launchFirework()}
+        onTogglePicker={handleTogglePicker}
         onLaunchSwarm={launchSwarm}
         onToggleAim={handleToggleAim}
       />
@@ -796,6 +1042,7 @@ export function App() {
           onChangeSpringConfig={setSpringConfig}
           onUploadGlb={handleUploadGlb}
           onResetTree={handleResetTree}
+          onPreviewGoldenMinute={() => triggerGoldenMinute('Golden Minute preview!')}
           glbError={glbError}
         />
       )}

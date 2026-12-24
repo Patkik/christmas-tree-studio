@@ -33,6 +33,7 @@ import {
   MAX_ORNAMENTS_PER_ROOM,
   type ActivityLogItem,
   type FireworkBroadcast,
+  type PresencePeer,
   type SharedMusicState,
   type SharedOrnament,
 } from '../types/tree';
@@ -93,6 +94,7 @@ function isValidFirework(val: unknown): val is FireworkBroadcast {
     return false;
   }
   if (r.isSwarm !== undefined && typeof r.isSwarm !== 'boolean') return false;
+  if (r.isBarrage !== undefined && typeof r.isBarrage !== 'boolean') return false;
   if (
     r.swarmCount !== undefined &&
     (typeof r.swarmCount !== 'number' ||
@@ -134,6 +136,12 @@ export function createFirebaseSyncAdapter(
   const seenOrnamentIds = new Set<string>();
   let initialSnapshotDone = false;
   let serverClockOffsetMs = 0;
+  let localAzimuth = 0;
+  let localName = '';
+  let lastMetaWriteMs = 0;
+  let lastWrittenAzimuth = 0;
+  const peerListeners = new Set<(peers: PresencePeer[]) => void>();
+  let latestPeers: PresencePeer[] = [];
 
   const statusListeners = new Set<(status: SyncStatus) => void>();
   let currentStatus: SyncStatus = { state: 'connecting' };
@@ -357,7 +365,14 @@ export function createFirebaseSyncAdapter(
 
       const myDocRef = doc(db, 'rooms', roomId, 'presence', clientId);
       const writeHeartbeat = () => {
-        setDoc(myDocRef, { ts: fsServerTimestamp() }).catch(reportError);
+        const payload: Record<string, unknown> = {
+          ts: fsServerTimestamp(),
+          azimuth: Number(localAzimuth.toFixed(3)),
+        };
+        if (localName) payload.name = localName.slice(0, 16);
+        lastMetaWriteMs = Date.now();
+        lastWrittenAzimuth = localAzimuth;
+        setDoc(myDocRef, payload).catch(reportError);
       };
       writeHeartbeat();
 
@@ -376,24 +391,47 @@ export function createFirebaseSyncAdapter(
         { includeMetadataChanges: false },
         (snapshot) => {
           let latestServerMs = 0;
-          const docTimes: (number | null)[] = [];
+          const rawPeers: Array<{ id: string; ms: number | null; azimuth: number; name?: string }> =
+            [];
           snapshot.forEach((docSnap) => {
-            const data = docSnap.data() as { ts?: unknown };
+            const data = docSnap.data() as {
+              ts?: unknown;
+              azimuth?: unknown;
+              name?: unknown;
+            };
             const ms = toTimestampMillis(data.ts);
             if (docSnap.id === clientId && ms !== null) {
               serverClockOffsetMs = ms - Date.now();
             }
-            docTimes.push(ms);
+            rawPeers.push({
+              id: docSnap.id,
+              ms,
+              azimuth: typeof data.azimuth === 'number' && Number.isFinite(data.azimuth)
+                ? data.azimuth
+                : 0,
+              name: typeof data.name === 'string' && data.name.trim() ? data.name.trim() : undefined,
+            });
             if (ms !== null && ms > latestServerMs) latestServerMs = ms;
           });
 
-          let activeCount = 0;
-          for (const ms of docTimes) {
-            if (ms === null || latestServerMs === 0 || latestServerMs - ms < FIRESTORE_PRESENCE_TTL_MS) {
-              activeCount += 1;
+          const activePeers: PresencePeer[] = [];
+          for (const p of rawPeers) {
+            if (
+              p.ms === null ||
+              latestServerMs === 0 ||
+              latestServerMs - p.ms < FIRESTORE_PRESENCE_TTL_MS
+            ) {
+              activePeers.push({
+                clientId: p.id,
+                azimuth: p.azimuth,
+                name: p.name,
+                isSelf: p.id === clientId,
+              });
             }
           }
-          onCount(Math.max(1, activeCount));
+          latestPeers = activePeers;
+          onCount(Math.max(1, activePeers.length));
+          for (const cb of peerListeners) cb(activePeers);
         },
         (err) => {
           reportError(err);
@@ -407,6 +445,31 @@ export function createFirebaseSyncAdapter(
         unsubSnapshot();
         deleteDoc(myDocRef).catch(() => undefined);
       };
+    },
+
+    subscribePresencePeers(onPeers) {
+      peerListeners.add(onPeers);
+      onPeers(latestPeers);
+      return () => {
+        peerListeners.delete(onPeers);
+      };
+    },
+
+    updatePresenceMeta(meta) {
+      if (Number.isFinite(meta.azimuth)) localAzimuth = meta.azimuth;
+      if (meta.name !== undefined) localName = meta.name.trim().slice(0, 16);
+      if (rtdb) return;
+      const now = Date.now();
+      const deltaAz = Math.abs(localAzimuth - lastWrittenAzimuth);
+      if (now - lastMetaWriteMs < 4000 || deltaAz < 0.25) return;
+      lastMetaWriteMs = now;
+      lastWrittenAzimuth = localAzimuth;
+      const payload: Record<string, unknown> = {
+        ts: fsServerTimestamp(),
+        azimuth: Number(localAzimuth.toFixed(3)),
+      };
+      if (localName) payload.name = localName;
+      setDoc(doc(db, 'rooms', roomId, 'presence', clientId), payload).catch(() => undefined);
     },
 
     subscribeActivity(onUpdate) {

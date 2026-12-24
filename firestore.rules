@@ -52,6 +52,7 @@ service cloud.firestore {
         && request.resource.data.createdAt is number
         && (!('size' in request.resource.data) || (request.resource.data.size is number && request.resource.data.size >= 0.4 && request.resource.data.size <= 2.0))
         && (!('isSwarm' in request.resource.data) || request.resource.data.isSwarm is bool)
+        && (!('isBarrage' in request.resource.data) || request.resource.data.isBarrage is bool)
         && (!('swarmCount' in request.resource.data) || (request.resource.data.swarmCount is number && request.resource.data.swarmCount >= 1 && request.resource.data.swarmCount <= 20));
 
       allow update: if false;
@@ -60,8 +61,11 @@ service cloud.firestore {
     match /rooms/{roomId}/presence/{clientId} {
       allow read, delete: if true;
 
-      allow create, update: if request.resource.data.keys().hasOnly(['ts'])
-        && (request.resource.data.ts is timestamp || request.resource.data.ts is number);
+      allow create, update: if request.resource.data.keys().hasAll(['ts'])
+        && request.resource.data.keys().hasOnly(['ts', 'azimuth', 'name'])
+        && (request.resource.data.ts is timestamp || request.resource.data.ts is number)
+        && (!('azimuth' in request.resource.data) || request.resource.data.azimuth is number)
+        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 16));
     }
 
     match /rooms/{roomId}/activity/{activityId} {
@@ -77,7 +81,9 @@ service cloud.firestore {
         && request.resource.data.action is string
         && request.resource.data.action.size() > 0
         && request.resource.data.action.size() <= 64
-        && request.resource.data.kind in ['firework', 'swarm', 'decorate', 'remove', 'music']
+        && request.resource.data.kind in ['firework', 'swarm', 'decorate', 'remove', 'music', 'combo', 'milestone']
+        && (!('ornamentId' in request.resource.data) || (request.resource.data.ornamentId is string && request.resource.data.ornamentId.size() <= 128))
+        && (!('comboCount' in request.resource.data) || (request.resource.data.comboCount is number && request.resource.data.comboCount >= 2 && request.resource.data.comboCount <= 20))
         && request.resource.data.createdAt is number;
 
       allow update, delete: if false;

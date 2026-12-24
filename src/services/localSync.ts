@@ -3,6 +3,7 @@ import {
   MAX_ORNAMENTS_PER_ROOM,
   type ActivityLogItem,
   type FireworkBroadcast,
+  type PresencePeer,
   type SharedMusicState,
   type SharedOrnament,
 } from '../types/tree';
@@ -17,8 +18,8 @@ type LocalBusMessage =
   | { type: 'music-chunks-reply'; senderId: string; trackId: string; chunks: string[] }
   | { type: 'music-cleared'; senderId: string; trackId?: string }
   | { type: 'firework'; senderId: string; payload: FireworkBroadcast }
-  | { type: 'presence-ping'; senderId: string; ts: number }
-  | { type: 'presence-alive'; senderId: string; ts: number }
+  | { type: 'presence-ping'; senderId: string; ts: number; azimuth?: number; name?: string }
+  | { type: 'presence-alive'; senderId: string; ts: number; azimuth?: number; name?: string }
   | { type: 'presence-leave'; senderId: string };
 
 const PRESENCE_HEARTBEAT_MS = 3000;
@@ -123,25 +124,42 @@ export function createLocalSyncAdapter(roomId: string): TreeSyncAdapter {
   const musicListeners = new Set<(state: SharedMusicState | null) => void>();
   const fireworkListeners = new Set<(fw: FireworkBroadcast) => void>();
   const presenceListeners = new Set<(count: number) => void>();
+  const peerListeners = new Set<(peers: PresencePeer[]) => void>();
   const chunkWaiters = new Map<string, Array<(chunks: string[] | null) => void>>();
 
-  const peers = new Map<string, number>();
-  peers.set(clientId, Date.now());
+  interface PeerRecord {
+    ts: number;
+    azimuth: number;
+    name?: string;
+  }
+  const peers = new Map<string, PeerRecord>();
+  peers.set(clientId, { ts: Date.now(), azimuth: 0 });
 
   const prunePeers = () => {
     const now = Date.now();
-    peers.set(clientId, now);
-    for (const [id, lastSeen] of peers.entries()) {
-      if (id !== clientId && now - lastSeen > PRESENCE_TTL_MS) {
+    const self = peers.get(clientId) ?? { ts: now, azimuth: 0 };
+    peers.set(clientId, { ...self, ts: now });
+    for (const [id, rec] of peers.entries()) {
+      if (id !== clientId && now - rec.ts > PRESENCE_TTL_MS) {
         peers.delete(id);
       }
     }
   };
 
+  const toPeerList = (): PresencePeer[] =>
+    Array.from(peers.entries()).map(([id, rec]) => ({
+      clientId: id,
+      azimuth: rec.azimuth,
+      name: rec.name,
+      isSelf: id === clientId,
+    }));
+
   const emitPresence = () => {
     prunePeers();
     const count = Math.max(1, peers.size);
     for (const cb of presenceListeners) cb(count);
+    const list = toPeerList();
+    for (const cb of peerListeners) cb(list);
   };
 
   const emitOrnaments = (addedId?: string) => {
@@ -213,13 +231,29 @@ export function createLocalSyncAdapter(roomId: string): TreeSyncAdapter {
       case 'firework':
         for (const cb of fireworkListeners) cb(msg.payload);
         break;
-      case 'presence-ping':
-        peers.set(msg.senderId, Date.now());
-        post({ type: 'presence-alive', senderId: clientId, ts: Date.now() });
+      case 'presence-ping': {
+        peers.set(msg.senderId, {
+          ts: Date.now(),
+          azimuth: typeof msg.azimuth === 'number' ? msg.azimuth : 0,
+          name: msg.name,
+        });
+        const self = peers.get(clientId);
+        post({
+          type: 'presence-alive',
+          senderId: clientId,
+          ts: Date.now(),
+          azimuth: self?.azimuth ?? 0,
+          name: self?.name,
+        });
         emitPresence();
         break;
+      }
       case 'presence-alive':
-        peers.set(msg.senderId, Date.now());
+        peers.set(msg.senderId, {
+          ts: Date.now(),
+          azimuth: typeof msg.azimuth === 'number' ? msg.azimuth : 0,
+          name: msg.name,
+        });
         emitPresence();
         break;
       case 'presence-leave':
@@ -309,12 +343,45 @@ export function createLocalSyncAdapter(roomId: string): TreeSyncAdapter {
 
     subscribePresence(onCount) {
       presenceListeners.add(onCount);
-      post({ type: 'presence-ping', senderId: clientId, ts: Date.now() });
+      const self = peers.get(clientId);
+      post({
+        type: 'presence-ping',
+        senderId: clientId,
+        ts: Date.now(),
+        azimuth: self?.azimuth ?? 0,
+        name: self?.name,
+      });
       prunePeers();
       onCount(Math.max(1, peers.size));
       return () => {
         presenceListeners.delete(onCount);
       };
+    },
+
+    subscribePresencePeers(onPeers) {
+      peerListeners.add(onPeers);
+      prunePeers();
+      onPeers(toPeerList());
+      return () => {
+        peerListeners.delete(onPeers);
+      };
+    },
+
+    updatePresenceMeta(meta) {
+      const self = peers.get(clientId) ?? { ts: Date.now(), azimuth: 0 };
+      const next: PeerRecord = {
+        ts: Date.now(),
+        azimuth: Number.isFinite(meta.azimuth) ? meta.azimuth : self.azimuth,
+        name: meta.name ?? self.name,
+      };
+      peers.set(clientId, next);
+      post({
+        type: 'presence-alive',
+        senderId: clientId,
+        ts: next.ts,
+        azimuth: next.azimuth,
+        name: next.name,
+      });
     },
 
     subscribeActivity(onUpdate) {

@@ -1,4 +1,4 @@
-import { Bone, RotateCcw, Upload } from 'lucide-react';
+import { Bone, RotateCcw, Sparkles, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { SyncMode, SyncStatus } from '../services/syncTypes';
 import type { SpringConfig } from '../types/tree';
@@ -15,6 +15,7 @@ interface DebugRigPanelProps {
   onChangeSpringConfig: (next: SpringConfig) => void;
   onUploadGlb: (file: File) => void;
   onResetTree: () => void;
+  onPreviewGoldenMinute?: () => void;
   glbError: string | null;
 }
 
@@ -30,6 +31,7 @@ export function DebugRigPanel({
   onChangeSpringConfig,
   onUploadGlb,
   onResetTree,
+  onPreviewGoldenMinute,
   glbError,
 }: DebugRigPanelProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -175,6 +177,17 @@ export function DebugRigPanel({
             className="accent-amber-300"
           />
         </label>
+
+        {onPreviewGoldenMinute && (
+          <button
+            type="button"
+            onClick={onPreviewGoldenMinute}
+            className="studio-btn mt-1 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-amber-300/40 bg-amber-400/15 text-[11px] font-medium text-amber-200 hover:bg-amber-400/25"
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            Preview Golden Minute
+          </button>
+        )}
       </div>
     </aside>
   );

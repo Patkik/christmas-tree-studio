@@ -1,8 +1,11 @@
 import type { FireworkStyle } from '../types/tree';
 
+const PENTATONIC_SCALE_HZ = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+
 class HolidayAudioEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private pentatonicStep = 0;
 
   get isMuted(): boolean {
     return this.muted;
@@ -33,27 +36,64 @@ class HolidayAudioEngine {
     return this.ctx;
   }
 
+  /** Soft 2-operator FM bell quantized to a 5-note C-major pentatonic scale. */
   playHangChime(pitchMultiplier = 1): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const notes = [880, 1046.5, 1318.51, 1567.98];
-    const baseFreq = notes[Math.floor(Math.random() * notes.length)] * pitchMultiplier;
+    const noteHz =
+      PENTATONIC_SCALE_HZ[this.pentatonicStep % PENTATONIC_SCALE_HZ.length] * pitchMultiplier;
+    this.pentatonicStep = (this.pentatonicStep + 1) % PENTATONIC_SCALE_HZ.length;
 
-    [1, 2.005].forEach((harmonic, idx) => {
+    const carrier = ctx.createOscillator();
+    const modulator = ctx.createOscillator();
+    const modGain = ctx.createGain();
+    const amp = ctx.createGain();
+
+    carrier.type = 'sine';
+    carrier.frequency.setValueAtTime(noteHz, now);
+
+    modulator.type = 'sine';
+    modulator.frequency.setValueAtTime(noteHz * 2.005, now);
+
+    modGain.gain.setValueAtTime(noteHz * 0.65, now);
+    modGain.gain.exponentialRampToValueAtTime(0.5, now + 0.36);
+
+    amp.gain.setValueAtTime(0.0008, now);
+    amp.gain.exponentialRampToValueAtTime(0.088, now + 0.014);
+    amp.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+
+    modulator.connect(modGain);
+    modGain.connect(carrier.frequency);
+    carrier.connect(amp);
+    amp.connect(ctx.destination);
+
+    carrier.start(now);
+    modulator.start(now);
+    carrier.stop(now + 0.75);
+    modulator.stop(now + 0.75);
+  }
+
+  /** Consonant rising pentatonic chord arpeggio for Co-op Combo Volleys & Milestones. */
+  playComboChime(comboCount = 2): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = comboCount >= 3 ? [523.25, 659.25, 783.99, 1046.5] : [587.33, 783.99, 1046.5];
+
+    notes.forEach((hz, idx) => {
+      const start = now + idx * 0.075;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = idx === 0 ? 'sine' : 'triangle';
-      osc.frequency.setValueAtTime(baseFreq * harmonic, now);
-
-      gain.gain.setValueAtTime(0.0008, now);
-      gain.gain.exponentialRampToValueAtTime(idx === 0 ? 0.085 : 0.028, now + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.58);
-
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hz, start);
+      gain.gain.setValueAtTime(0.0008, start);
+      gain.gain.exponentialRampToValueAtTime(0.055, start + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.85);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.62);
+      osc.start(start);
+      osc.stop(start + 0.88);
     });
   }
 
