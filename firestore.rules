@@ -36,5 +36,27 @@ service cloud.firestore {
       // for stronger multi-user guarantees enable Firebase Anonymous Auth and check request.auth.uid.
       allow delete: if true;
     }
+
+    match /rooms/{roomId}/fireworks/{fireworkId} {
+      allow read, delete: if true;
+
+      allow create: if request.resource.data.keys().hasAll([
+          'id', 'target', 'style', 'paletteIndex', 'seed', 'senderId', 'createdAt'
+        ])
+        && request.resource.data.id == fireworkId
+        && request.resource.data.target is list
+        && request.resource.data.target.size() == 3
+        && request.resource.data.style in ['chrysanthemum', 'willow', 'saturn', 'crossette']
+        && request.resource.data.createdAt is number;
+
+      allow update: if false;
+    }
+
+    match /rooms/{roomId}/presence/{clientId} {
+      allow read, delete: if true;
+
+      allow create, update: if request.resource.data.keys().hasOnly(['ts'])
+        && request.resource.data.ts is number;
+    }
   }
 }

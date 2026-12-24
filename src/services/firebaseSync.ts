@@ -23,6 +23,7 @@ import {
   orderBy,
   query as fsQuery,
   setDoc,
+  where,
 } from 'firebase/firestore';
 import {
   FIREWORK_STYLES,
@@ -31,7 +32,6 @@ import {
   type SharedOrnament,
 } from '../types/tree';
 import { validateOrnament } from '../utils/validation';
-import { createLocalSyncAdapter } from './localSync';
 import type { TreeSyncAdapter } from './syncTypes';
 
 interface FirebaseEnvConfig {
@@ -43,6 +43,9 @@ interface FirebaseEnvConfig {
   messagingSenderId?: string;
   appId?: string;
 }
+
+const FIRESTORE_PRESENCE_HEARTBEAT_MS = 30_000;
+const FIRESTORE_PRESENCE_TTL_MS = 75_000;
 
 export function readFirebaseEnvConfig(): FirebaseEnvConfig | null {
   const apiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
@@ -87,13 +90,15 @@ export function createFirebaseSyncAdapter(
   const app = getOrInitApp(config);
   const db = getFirestore(app);
   const rtdb = config.databaseURL ? getDatabase(app) : null;
-  const localFallback = rtdb ? null : createLocalSyncAdapter(roomId);
   const clientId =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `c_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 
   const ornamentsCol = collection(db, 'rooms', roomId, 'ornaments');
+  const fireworksCol = collection(db, 'rooms', roomId, 'fireworks');
+  const presenceCol = collection(db, 'rooms', roomId, 'presence');
+
   const seenOrnamentIds = new Set<string>();
   let initialSnapshotDone = false;
 
@@ -156,77 +161,129 @@ export function createFirebaseSyncAdapter(
     },
 
     subscribeFireworks(onFirework) {
-      if (!rtdb && localFallback) {
-        return localFallback.subscribeFireworks(onFirework);
-      }
-      if (!rtdb) return () => undefined;
-
       const sessionStart = Date.now() - 1500;
-      const fwRef = query(
-        ref(rtdb, `rooms/${roomId}/fireworks`),
-        orderByChild('createdAt'),
-        startAt(sessionStart),
-      );
       const seen = new Set<string>();
-      return onChildAdded(fwRef, (snap) => {
-        const val = snap.val();
-        if (!isValidFirework(val) || seen.has(val.id)) return;
-        seen.add(val.id);
-        onFirework(val);
-      });
+
+      if (rtdb) {
+        const fwRef = query(
+          ref(rtdb, `rooms/${roomId}/fireworks`),
+          orderByChild('createdAt'),
+          startAt(sessionStart),
+        );
+        return onChildAdded(fwRef, (snap) => {
+          const val = snap.val();
+          if (!isValidFirework(val) || seen.has(val.id) || val.senderId === clientId) return;
+          seen.add(val.id);
+          onFirework(val);
+        });
+      }
+
+      const fwQuery = fsQuery(
+        fireworksCol,
+        where('createdAt', '>=', sessionStart),
+        orderBy('createdAt', 'asc'),
+        limit(25),
+      );
+      return onSnapshot(
+        fwQuery,
+        (snapshot) => {
+          snapshot.docChanges().forEach((change) => {
+            if (change.type !== 'added') return;
+            const val = change.doc.data();
+            if (!isValidFirework(val) || seen.has(val.id) || val.senderId === clientId) return;
+            seen.add(val.id);
+            onFirework(val);
+          });
+        },
+        () => undefined,
+      );
     },
 
     async broadcastFirework(fw) {
-      if (!rtdb && localFallback) {
-        await localFallback.broadcastFirework(fw);
+      if (rtdb) {
+        const listRef = ref(rtdb, `rooms/${roomId}/fireworks`);
+        const entryRef = await push(listRef, fw);
+        window.setTimeout(() => {
+          remove(entryRef).catch(() => undefined);
+        }, 6000);
         return;
       }
-      if (!rtdb) return;
 
-      const listRef = ref(rtdb, `rooms/${roomId}/fireworks`);
-      const entryRef = await push(listRef, fw);
+      const entryRef = doc(db, 'rooms', roomId, 'fireworks', fw.id);
+      await setDoc(entryRef, fw);
       window.setTimeout(() => {
-        remove(entryRef).catch(() => undefined);
+        deleteDoc(entryRef).catch(() => undefined);
       }, 6000);
     },
 
     subscribePresence(onCount) {
-      if (!rtdb && localFallback) {
-        return localFallback.subscribePresence(onCount);
+      if (rtdb) {
+        const myRef = ref(rtdb, `rooms/${roomId}/presence/${clientId}`);
+        const roomPresenceRef = ref(rtdb, `rooms/${roomId}/presence`);
+        const connectedRef = ref(rtdb, '.info/connected');
+
+        const unsubConn = onValue(connectedRef, (snap) => {
+          if (snap.val() === true) {
+            onDisconnect(myRef)
+              .remove()
+              .then(() => set(myRef, { ts: rtdbServerTimestamp() }))
+              .catch(() => undefined);
+          }
+        });
+
+        const unsubCount = onValue(roomPresenceRef, (snap) => {
+          const val = snap.val() as Record<string, unknown> | null;
+          const count = val ? Object.keys(val).length : 1;
+          onCount(Math.max(1, count));
+        });
+
+        return () => {
+          unsubConn();
+          unsubCount();
+          remove(myRef).catch(() => undefined);
+        };
       }
-      if (!rtdb) {
-        onCount(1);
-        return () => undefined;
-      }
 
-      const myRef = ref(rtdb, `rooms/${roomId}/presence/${clientId}`);
-      const roomPresenceRef = ref(rtdb, `rooms/${roomId}/presence`);
-      const connectedRef = ref(rtdb, '.info/connected');
+      const myDocRef = doc(db, 'rooms', roomId, 'presence', clientId);
+      const writeHeartbeat = () => {
+        setDoc(myDocRef, { ts: Date.now() }).catch(() => undefined);
+      };
+      writeHeartbeat();
 
-      const unsubConn = onValue(connectedRef, (snap) => {
-        if (snap.val() === true) {
-          onDisconnect(myRef)
-            .remove()
-            .then(() => set(myRef, { ts: rtdbServerTimestamp() }))
-            .catch(() => undefined);
-        }
-      });
+      const heartbeatTimer = window.setInterval(
+        writeHeartbeat,
+        FIRESTORE_PRESENCE_HEARTBEAT_MS,
+      );
 
-      const unsubCount = onValue(roomPresenceRef, (snap) => {
-        const val = snap.val() as Record<string, unknown> | null;
-        const count = val ? Object.keys(val).length : 1;
-        onCount(Math.max(1, count));
-      });
+      const handleBeforeUnload = () => {
+        deleteDoc(myDocRef).catch(() => undefined);
+      };
+      window.addEventListener('beforeunload', handleBeforeUnload);
+
+      const unsubSnapshot = onSnapshot(
+        presenceCol,
+        (snapshot) => {
+          const now = Date.now();
+          let activeCount = 0;
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data() as { ts?: unknown };
+            if (typeof data.ts === 'number' && now - data.ts < FIRESTORE_PRESENCE_TTL_MS) {
+              activeCount += 1;
+            }
+          });
+          onCount(Math.max(1, activeCount));
+        },
+        () => {
+          onCount(1);
+        },
+      );
 
       return () => {
-        unsubConn();
-        unsubCount();
-        remove(myRef).catch(() => undefined);
+        window.clearInterval(heartbeatTimer);
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+        unsubSnapshot();
+        deleteDoc(myDocRef).catch(() => undefined);
       };
-    },
-
-    dispose() {
-      localFallback?.dispose?.();
     },
   };
 }
