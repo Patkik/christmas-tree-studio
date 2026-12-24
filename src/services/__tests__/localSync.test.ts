@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLocalSyncAdapter } from '../localSync';
-import type { FireworkBroadcast, SharedOrnament } from '../../types/tree';
+import type { ActivityLogItem, FireworkBroadcast, SharedOrnament } from '../../types/tree';
 
 class FakeBroadcastChannel {
   static channels = new Map<string, Set<FakeBroadcastChannel>>();
@@ -121,6 +121,40 @@ describe('localSync adapter', () => {
     u1();
     u2();
     u3();
+    tabA.dispose?.();
+    tabB.dispose?.();
+  });
+
+  it('persists and syncs activity log entries idempotently across tabs', async () => {
+    const tabA = createLocalSyncAdapter('act-room');
+    const tabB = createLocalSyncAdapter('act-room');
+
+    let itemsA: ActivityLogItem[] = [];
+    let itemsB: ActivityLogItem[] = [];
+    const uA = tabA.subscribeActivity((list) => {
+      itemsA = list;
+    });
+    const uB = tabB.subscribeActivity((list) => {
+      itemsB = list;
+    });
+
+    const entry: ActivityLogItem = {
+      id: 'act-sync-1',
+      actorName: 'kristine',
+      action: 'used fireworks',
+      kind: 'firework',
+      createdAt: Date.now(),
+    };
+    await tabA.addActivity(entry);
+    await tabA.addActivity(entry); // idempotent duplicate
+
+    expect(itemsA).toHaveLength(1);
+    expect(itemsB).toHaveLength(1);
+    expect(itemsB[0].actorName).toBe('kristine');
+    expect(itemsB[0].action).toBe('used fireworks');
+
+    uA();
+    uB();
     tabA.dispose?.();
     tabB.dispose?.();
   });

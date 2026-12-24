@@ -1,8 +1,15 @@
 import {
+  ACTIVITY_KINDS,
+  FIREWORK_STYLES,
+  MAX_ACTIVITY_ACTION_LENGTH,
   MAX_AUTHOR_LENGTH,
   MAX_CAPTION_LENGTH,
   MAX_IMAGE_DATA_URL_LENGTH,
   ORNAMENT_TYPES,
+  type ActivityKind,
+  type ActivityLogItem,
+  type ExpandedFireworkSpec,
+  type FireworkBroadcast,
   type OrnamentType,
   type SharedOrnament,
 } from '../types/tree';
@@ -151,6 +158,112 @@ export function formatRelativeTime(timestampMs: number, nowMs = Date.now()): str
   if (diffHr < 24) return `${diffHr}h ago`;
   const diffDay = Math.floor(diffHr / 24);
   return `${diffDay}d ago`;
+}
+
+export function validateActivity(raw: unknown): ActivityLogItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+
+  if (typeof r.id !== 'string' || r.id.trim().length === 0 || r.id.length > 128) return null;
+  if (typeof r.actorName !== 'string') return null;
+  const actorName = r.actorName.trim();
+  if (actorName.length === 0 || actorName.length > MAX_AUTHOR_LENGTH) return null;
+  if (typeof r.action !== 'string') return null;
+  const action = r.action.trim();
+  if (action.length === 0 || action.length > MAX_ACTIVITY_ACTION_LENGTH) return null;
+  if (typeof r.kind !== 'string' || !(ACTIVITY_KINDS as readonly string[]).includes(r.kind)) {
+    return null;
+  }
+  if (typeof r.createdAt !== 'number' || !Number.isFinite(r.createdAt) || r.createdAt < 0) {
+    return null;
+  }
+
+  return {
+    id: r.id.trim(),
+    actorName,
+    action,
+    kind: r.kind as ActivityKind,
+    createdAt: r.createdAt,
+  };
+}
+
+function clampNumber(val: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, val));
+}
+
+export function expandSwarmSpecs(
+  fw: FireworkBroadcast,
+  paletteCount = 8,
+): ExpandedFireworkSpec[] {
+  const safePaletteCount = Math.max(1, paletteCount);
+  if (!fw.isSwarm) {
+    return [
+      {
+        target: [fw.target[0], fw.target[1], fw.target[2]],
+        style: fw.style,
+        paletteIndex: Math.abs(fw.paletteIndex) % safePaletteCount,
+        seed: fw.seed,
+        size: clampNumber(fw.size ?? 1, 0.6, 1.7),
+        delaySec: 0,
+      },
+    ];
+  }
+
+  const rng = createSeededRng(fw.seed);
+  const count = Math.round(clampNumber(fw.swarmCount ?? 12, 2, 16));
+  const climaxCount = Math.min(3, Math.max(2, Math.floor(count * 0.25)));
+  const waveCount = count - climaxCount;
+  const spreadX = Math.max(6.5, Math.min(14, Math.abs(fw.target[0]) > 4 ? Math.abs(fw.target[0]) : 11.5));
+
+  // Shuffle style indices deterministically so a swarm displays rich variety
+  const styleOrder = [...FIREWORK_STYLES];
+  for (let i = styleOrder.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [styleOrder[i], styleOrder[j]] = [styleOrder[j], styleOrder[i]];
+  }
+
+  const specs: ExpandedFireworkSpec[] = [];
+  for (let i = 0; i < count; i++) {
+    const isClimax = i >= waveCount;
+    let x: number;
+    let y: number;
+    let z: number;
+    let delaySec: number;
+    let size: number;
+
+    if (!isClimax) {
+      const frac = waveCount > 1 ? i / (waveCount - 1) : 0.5;
+      const sweep = (frac * 2 - 1) * spreadX * (0.72 + rng() * 0.28);
+      x = sweep + (rng() - 0.5) * 2.4;
+      y = 9.2 + rng() * 6.8;
+      z = -4.2 - rng() * 8.2;
+      delaySec = frac * 1.15 + rng() * 0.18;
+      size = 0.65 + rng() * 0.68;
+    } else {
+      const cIdx = i - waveCount;
+      const offset = (cIdx - (climaxCount - 1) * 0.5) * 4.2;
+      x = offset + (rng() - 0.5) * 1.6;
+      y = 13.8 + rng() * 3.8;
+      z = -5.8 - rng() * 4.8;
+      delaySec = 1.25 + cIdx * 0.2 + rng() * 0.12;
+      size = 1.38 + rng() * 0.27;
+    }
+
+    specs.push({
+      target: [
+        Number(clampNumber(x, -18, 18).toFixed(2)),
+        Number(clampNumber(y, 8, 20.5).toFixed(2)),
+        Number(clampNumber(z, -16, -2.5).toFixed(2)),
+      ],
+      style: styleOrder[i % styleOrder.length],
+      paletteIndex: (Math.abs(fw.paletteIndex) + i + Math.floor(rng() * 3)) % safePaletteCount,
+      seed: (fw.seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0,
+      size: Number(clampNumber(size, 0.65, 1.65).toFixed(2)),
+      delaySec: Number(Math.max(0, delaySec).toFixed(3)),
+    });
+  }
+
+  return specs.sort((a, b) => a.delaySec - b.delaySec);
 }
 
 export function getOrCreateOwnerToken(): string {

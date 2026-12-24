@@ -1,9 +1,11 @@
 import { Canvas } from '@react-three/fiber';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { holidayAudio } from './audio/holidayAudio';
+import { ActivityFeed } from './components/ActivityFeed';
 import { BottomDock } from './components/BottomDock';
 import { DebugRigPanel } from './components/DebugRigPanel';
 import { DecorateTray } from './components/DecorateTray';
+import { NamePromptModal } from './components/NamePromptModal';
 import { OrnamentInspectorCard } from './components/OrnamentInspectorCard';
 import { TopHud } from './components/TopHud';
 import { ChristmasTreeScene } from './scene/ChristmasTreeScene';
@@ -18,7 +20,10 @@ import { createSyncAdapter } from './services/createSyncAdapter';
 import {
   DEFAULT_SPRING_CONFIG,
   FIREWORK_STYLES,
+  MAX_ACTIVITY_ITEMS,
   RANDOM_PROP_TYPES,
+  type ActivityKind,
+  type ActivityLogItem,
   type FireworkBroadcast,
   type FireworkStyle,
   type OrnamentType,
@@ -34,12 +39,33 @@ import {
 
 const SURPRISE_COLORS = ['#ef4444', '#f59e0b', '#10b981', '#38bdf8', '#ec4899', '#a855f7'];
 const AUTHOR_STORAGE_KEY = 'noelrig:authorName';
+const SWARM_COOLDOWN_MS = 2500;
+
+const ORNAMENT_LABELS: Record<OrnamentType, string> = {
+  polaroid: 'Polaroid',
+  'photo-bauble': 'Photo Bauble',
+  duck: 'Rubber Duck',
+  cat: 'Pixel Cat',
+  rocket: 'Toy Rocket',
+  disco: 'Disco Ball',
+  candy: 'Candy Cane',
+  gift: 'Gift Box',
+  bell: 'Golden Bell',
+};
 
 function makeRandomId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefix}_${crypto.randomUUID()}`;
   }
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function readInitialName(): string {
+  try {
+    return (localStorage.getItem(AUTHOR_STORAGE_KEY) ?? '').trim();
+  } catch {
+    return '';
+  }
 }
 
 export function App() {
@@ -57,6 +83,7 @@ export function App() {
   rigRef.current = rig;
 
   const [ornaments, setOrnaments] = useState<SharedOrnament[]>([]);
+  const [activityItems, setActivityItems] = useState<ActivityLogItem[]>([]);
   const [onlineCount, setOnlineCount] = useState(1);
   const [muted, setMuted] = useState(false);
 
@@ -64,21 +91,23 @@ export function App() {
   const [placementDraft, setPlacementDraft] = useState<PlacementDraft | null>(null);
   const [aimMode, setAimMode] = useState(false);
   const [selectedOrnamentId, setSelectedOrnamentId] = useState<string | null>(null);
+  const [swarmCoolingDown, setSwarmCoolingDown] = useState(false);
 
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [springConfig, setSpringConfig] = useState<SpringConfig>(DEFAULT_SPRING_CONFIG);
   const [glbError, setGlbError] = useState<string | null>(null);
 
-  const [authorName, setAuthorName] = useState(() => {
-    try {
-      return localStorage.getItem(AUTHOR_STORAGE_KEY) ?? '';
-    } catch {
-      return '';
-    }
-  });
+  const [authorName, setAuthorName] = useState<string>(() => readInitialName());
+  const [hasConfirmedName, setHasConfirmedName] = useState<boolean>(
+    () => readInitialName().length > 0,
+  );
+  const [showNamePrompt, setShowNamePrompt] = useState<boolean>(
+    () => readInitialName().length === 0,
+  );
 
   const fireworkQueueRef = useRef<FireworkBroadcast[]>([]);
   const localPlacedIdsRef = useRef<Set<string>>(new Set());
+  const swarmCooldownTimerRef = useRef<number | null>(null);
 
   const handleAuthorNameChange = useCallback((name: string) => {
     setAuthorName(name);
@@ -88,6 +117,36 @@ export function App() {
       // Ignore storage quota issues
     }
   }, []);
+
+  const handleConfirmName = useCallback(
+    (name: string) => {
+      const clean = name.trim() || 'Guest';
+      handleAuthorNameChange(clean);
+      setHasConfirmedName(true);
+      setShowNamePrompt(false);
+    },
+    [handleAuthorNameChange],
+  );
+
+  const logActivity = useCallback(
+    (kind: ActivityKind, action: string) => {
+      const actor = authorName.trim() || 'Guest';
+      const item: ActivityLogItem = {
+        id: makeRandomId('act'),
+        actorName: actor,
+        action,
+        kind,
+        createdAt: Date.now(),
+      };
+      setActivityItems((prev) =>
+        [item, ...prev.filter((p) => p.id !== item.id)]
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .slice(0, MAX_ACTIVITY_ITEMS),
+      );
+      void syncAdapterRef.current?.addActivity(item);
+    },
+    [authorName],
+  );
 
   // Attempt to swap in /models/christmas_tree.glb if present
   useEffect(() => {
@@ -104,10 +163,13 @@ export function App() {
     };
   }, []);
 
-  // Dispose active rig on unmount
+  // Dispose active rig and cooldown timer on unmount
   useEffect(() => {
     return () => {
       rigRef.current.dispose();
+      if (swarmCooldownTimerRef.current !== null) {
+        window.clearTimeout(swarmCooldownTimerRef.current);
+      }
     };
   }, []);
 
@@ -135,10 +197,24 @@ export function App() {
       setOnlineCount(Math.max(1, count));
     });
 
+    const unsubActivity = adapter.subscribeActivity((incoming) => {
+      setActivityItems((prev) => {
+        const merged = new Map<string, ActivityLogItem>();
+        for (const item of incoming) merged.set(item.id, item);
+        for (const item of prev) {
+          if (!merged.has(item.id)) merged.set(item.id, item);
+        }
+        return Array.from(merged.values())
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .slice(0, MAX_ACTIVITY_ITEMS);
+      });
+    });
+
     return () => {
       unsubOrnaments();
       unsubFireworks();
       unsubPresence();
+      unsubActivity();
       adapter.dispose?.();
       if (syncAdapterRef.current === adapter) {
         syncAdapterRef.current = null;
@@ -146,29 +222,67 @@ export function App() {
     };
   }, [roomId]);
 
-  const launchFirework = useCallback((explicitTarget?: [number, number, number]) => {
-    const aspect = typeof window !== 'undefined' ? window.innerWidth / Math.max(1, window.innerHeight) : 1.6;
-    const spreadX = Math.min(14, Math.max(4.8, aspect * 7.2));
-    const target: [number, number, number] = explicitTarget ?? [
-      Number(((Math.random() - 0.5) * spreadX).toFixed(2)),
-      Number((10.5 + Math.random() * 6.0).toFixed(2)),
-      Number((-4.5 - Math.random() * 8.5).toFixed(2)),
-    ];
-    const style: FireworkStyle =
-      FIREWORK_STYLES[Math.floor(Math.random() * FIREWORK_STYLES.length)];
+  const launchFirework = useCallback(
+    (explicitTarget?: [number, number, number]) => {
+      const aspect =
+        typeof window !== 'undefined' ? window.innerWidth / Math.max(1, window.innerHeight) : 1.6;
+      const spreadX = Math.min(14, Math.max(4.8, aspect * 7.2));
+      const target: [number, number, number] = explicitTarget ?? [
+        Number(((Math.random() - 0.5) * spreadX).toFixed(2)),
+        Number((10.0 + Math.random() * 6.8).toFixed(2)),
+        Number((-4.5 - Math.random() * 8.5).toFixed(2)),
+      ];
+      const style: FireworkStyle =
+        FIREWORK_STYLES[Math.floor(Math.random() * FIREWORK_STYLES.length)];
+      const size = Number((0.68 + Math.random() * 0.92).toFixed(2));
+      const fw: FireworkBroadcast = {
+        id: makeRandomId('fw'),
+        target,
+        style,
+        paletteIndex: Math.floor(Math.random() * FIREWORK_PALETTES.length),
+        seed: Math.floor(Math.random() * 0x7fffffff),
+        senderId: syncAdapterRef.current?.clientId ?? 'local',
+        createdAt: Date.now(),
+        size,
+      };
+      fireworkQueueRef.current.push(fw);
+      void syncAdapterRef.current?.broadcastFirework(fw);
+      logActivity('firework', explicitTarget ? 'aimed a firework' : 'used fireworks');
+    },
+    [logActivity],
+  );
+
+  const launchSwarm = useCallback(() => {
+    if (swarmCoolingDown) return;
+    const aspect =
+      typeof window !== 'undefined' ? window.innerWidth / Math.max(1, window.innerHeight) : 1.6;
+    const spreadX = Math.min(13.5, Math.max(6.2, aspect * 7.2));
+
     const fw: FireworkBroadcast = {
-      id: makeRandomId('fw'),
-      target,
-      style,
+      id: makeRandomId('fw_swarm'),
+      target: [spreadX, 13.0, -7.5],
+      style: FIREWORK_STYLES[Math.floor(Math.random() * FIREWORK_STYLES.length)],
       paletteIndex: Math.floor(Math.random() * FIREWORK_PALETTES.length),
       seed: Math.floor(Math.random() * 0x7fffffff),
       senderId: syncAdapterRef.current?.clientId ?? 'local',
       createdAt: Date.now(),
+      isSwarm: true,
+      swarmCount: 12,
     };
-    // Trigger locally immediately for zero perceived latency
+
+    setSwarmCoolingDown(true);
+    if (swarmCooldownTimerRef.current !== null) {
+      window.clearTimeout(swarmCooldownTimerRef.current);
+    }
+    swarmCooldownTimerRef.current = window.setTimeout(() => {
+      setSwarmCoolingDown(false);
+      swarmCooldownTimerRef.current = null;
+    }, SWARM_COOLDOWN_MS);
+
     fireworkQueueRef.current.push(fw);
     void syncAdapterRef.current?.broadcastFirework(fw);
-  }, []);
+    logActivity('swarm', 'unleashed a firework swarm');
+  }, [swarmCoolingDown, logActivity]);
 
   // Welcome firework once on initial load
   useEffect(() => {
@@ -183,6 +297,7 @@ export function App() {
         seed: 20261225,
         senderId: syncAdapterRef.current?.clientId ?? 'intro',
         createdAt: Date.now(),
+        size: 1.2,
       });
     }, 650);
     return () => window.clearTimeout(t);
@@ -195,6 +310,10 @@ export function App() {
       const isEditable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 
       if (e.code === 'Escape') {
+        if (showNamePrompt && hasConfirmedName) {
+          setShowNamePrompt(false);
+          return;
+        }
         setPlacementDraft(null);
         setAimMode(false);
         setTrayOpen(false);
@@ -202,14 +321,14 @@ export function App() {
         return;
       }
 
-      if (e.code === 'Space' && !isEditable && !e.repeat) {
+      if (e.code === 'Space' && !isEditable && !showNamePrompt && !e.repeat) {
         e.preventDefault();
         launchFirework();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [launchFirework]);
+  }, [launchFirework, showNamePrompt, hasConfirmedName]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = !muted;
@@ -264,7 +383,9 @@ export function App() {
         type: resolvedType,
         ...(placementDraft.imageDataUrl ? { imageDataUrl: placementDraft.imageDataUrl } : {}),
         ...(placementDraft.caption ? { caption: placementDraft.caption } : {}),
-        ...(placementDraft.authorName ? { authorName: placementDraft.authorName } : {}),
+        ...(placementDraft.authorName || authorName
+          ? { authorName: placementDraft.authorName || authorName }
+          : {}),
         ...(resolvedColor ? { color: resolvedColor } : {}),
         boneName: hit.boneName,
         localPosition: hit.localPosition,
@@ -278,17 +399,23 @@ export function App() {
       holidayAudio.playHangChime(0.92 + Math.random() * 0.28);
       setPlacementDraft(null);
       void syncAdapterRef.current?.addOrnament(ornament);
+      logActivity('decorate', `hung a ${ORNAMENT_LABELS[resolvedType]}`);
     },
-    [placementDraft, ownerToken],
+    [placementDraft, authorName, ownerToken, logActivity],
   );
 
   const handleRemoveOrnament = useCallback(
     (id: string) => {
+      const target = ornaments.find((o) => o.id === id);
       setSelectedOrnamentId(null);
       holidayAudio.playRemoveChime();
       void syncAdapterRef.current?.removeOrnament(id);
+      logActivity(
+        'remove',
+        target ? `removed a ${ORNAMENT_LABELS[target.type]}` : 'removed an ornament',
+      );
     },
-    [],
+    [ornaments, logActivity],
   );
 
   const handleUploadGlb = useCallback(async (file: File) => {
@@ -342,7 +469,7 @@ export function App() {
           onLaunchAtTarget={(target) => launchFirework(target)}
           onSelectOrnament={(orn) => setSelectedOrnamentId(orn ? orn.id : null)}
           onFireworkLaunchAudio={() => holidayAudio.playRocketLaunch()}
-          onFireworkBoomAudio={(style) => holidayAudio.playFireworkBurst(style)}
+          onFireworkBoomAudio={(style, size) => holidayAudio.playFireworkBurst(style, size)}
         />
       </Canvas>
 
@@ -351,6 +478,8 @@ export function App() {
         onlineCount={onlineCount}
         ornamentCount={ornaments.length}
         roomId={roomId}
+        displayName={hasConfirmedName ? authorName : ''}
+        onEditName={() => setShowNamePrompt(true)}
         muted={muted}
         onToggleMute={handleToggleMute}
         promptMode={promptMode}
@@ -359,6 +488,9 @@ export function App() {
           setAimMode(false);
         }}
       />
+
+      {/* Minimal Live Activity Feed */}
+      <ActivityFeed items={activityItems} />
 
       {/* Ornament Inspection Card */}
       {selectedOrnament && (
@@ -385,13 +517,15 @@ export function App() {
         />
       )}
 
-      {/* Centered Floating Bottom Dock (2 primary actions) */}
+      {/* Centered Floating Bottom Dock */}
       <BottomDock
         trayOpen={trayOpen}
         isPlacing={Boolean(placementDraft)}
         isAiming={aimMode}
+        swarmCoolingDown={swarmCoolingDown}
         onToggleDecorate={handleToggleDecorate}
         onLaunchFirework={() => launchFirework()}
+        onLaunchSwarm={launchSwarm}
         onToggleAim={handleToggleAim}
       />
 
@@ -409,6 +543,16 @@ export function App() {
           onUploadGlb={handleUploadGlb}
           onResetTree={handleResetTree}
           glbError={glbError}
+        />
+      )}
+
+      {/* First-Open / Rename Display Name Prompt */}
+      {showNamePrompt && (
+        <NamePromptModal
+          initialName={authorName}
+          isRename={hasConfirmedName}
+          onConfirm={handleConfirmName}
+          onClose={hasConfirmedName ? () => setShowNamePrompt(false) : undefined}
         />
       )}
     </main>

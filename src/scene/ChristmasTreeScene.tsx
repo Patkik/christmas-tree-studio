@@ -41,7 +41,7 @@ interface ChristmasTreeSceneProps {
   onLaunchAtTarget: (target: [number, number, number]) => void;
   onSelectOrnament: (ornament: SharedOrnament | null) => void;
   onFireworkLaunchAudio: (style: FireworkStyle) => void;
-  onFireworkBoomAudio: (style: FireworkStyle) => void;
+  onFireworkBoomAudio: (style: FireworkStyle, size: number) => void;
 }
 
 export function ChristmasTreeScene({
@@ -248,9 +248,10 @@ export function ChristmasTreeScene({
   );
 
   const handleDetonate = useCallback(
-    (origin: THREE.Vector3, style: FireworkStyle) => {
-      applyFireworkShockwave(rig, origin, style === 'willow' ? 0.16 : 0.24);
-      onFireworkBoomAudio(style);
+    (origin: THREE.Vector3, style: FireworkStyle, size: number) => {
+      const baseStrength = style === 'willow' || style === 'palm' ? 0.16 : 0.24;
+      applyFireworkShockwave(rig, origin, baseStrength * Math.min(1.5, Math.max(0.7, size)));
+      onFireworkBoomAudio(style, size);
     },
     [rig, onFireworkBoomAudio],
   );

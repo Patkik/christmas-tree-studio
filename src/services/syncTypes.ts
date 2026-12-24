@@ -1,4 +1,4 @@
-import type { FireworkBroadcast, SharedOrnament } from '../types/tree';
+import type { ActivityLogItem, FireworkBroadcast, SharedOrnament } from '../types/tree';
 
 export type SyncMode = 'firebase' | 'local';
 
@@ -15,5 +15,7 @@ export interface TreeSyncAdapter {
   subscribeFireworks: (onFirework: (fw: FireworkBroadcast) => void) => () => void;
   broadcastFirework: (fw: FireworkBroadcast) => Promise<void>;
   subscribePresence: (onCount: (count: number) => void) => () => void;
+  subscribeActivity: (onUpdate: (items: ActivityLogItem[]) => void) => () => void;
+  addActivity: (item: ActivityLogItem) => Promise<void>;
   dispose?: () => void;
 }

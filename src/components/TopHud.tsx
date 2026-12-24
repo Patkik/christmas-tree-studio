@@ -1,10 +1,12 @@
-import { Check, Share2, Volume2, VolumeX, X } from 'lucide-react';
+import { Check, Share2, User, Volume2, VolumeX, X } from 'lucide-react';
 import { useState } from 'react';
 
 interface TopHudProps {
   onlineCount: number;
   ornamentCount: number;
   roomId: string;
+  displayName: string;
+  onEditName: () => void;
   muted: boolean;
   onToggleMute: () => void;
   promptMode: 'none' | 'place' | 'aim';
@@ -15,6 +17,8 @@ export function TopHud({
   onlineCount,
   ornamentCount,
   roomId,
+  displayName,
+  onEditName,
   muted,
   onToggleMute,
   promptMode,
@@ -55,6 +59,21 @@ export function TopHud({
         <span className="tabular-nums text-neutral-300">
           {ornamentCount} {ornamentCount === 1 ? 'ornament' : 'ornaments'}
         </span>
+        {displayName && (
+          <>
+            <span className="hidden h-3.5 w-px bg-white/15 sm:block" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={onEditName}
+              className="studio-btn hidden max-w-[116px] items-center gap-1 rounded-full border border-transparent px-1.5 py-0.5 text-neutral-300 hover:border-white/20 hover:bg-white/10 hover:text-white sm:flex"
+              title="Change display name"
+              aria-label={`Change display name (${displayName})`}
+            >
+              <User className="h-3 w-3 shrink-0 text-amber-300" aria-hidden="true" />
+              <span className="truncate">{displayName}</span>
+            </button>
+          </>
+        )}
         {roomId !== 'global-tree' && (
           <>
             <span className="hidden h-3.5 w-px bg-white/15 sm:block" aria-hidden="true" />

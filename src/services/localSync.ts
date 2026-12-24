@@ -1,9 +1,16 @@
-import { MAX_ORNAMENTS_PER_ROOM, type FireworkBroadcast, type SharedOrnament } from '../types/tree';
-import { validateOrnament } from '../utils/validation';
+import {
+  MAX_ACTIVITY_ITEMS,
+  MAX_ORNAMENTS_PER_ROOM,
+  type ActivityLogItem,
+  type FireworkBroadcast,
+  type SharedOrnament,
+} from '../types/tree';
+import { validateActivity, validateOrnament } from '../utils/validation';
 import type { TreeSyncAdapter } from './syncTypes';
 
 type LocalBusMessage =
   | { type: 'ornaments-updated'; senderId: string; addedId?: string }
+  | { type: 'activity-updated'; senderId: string }
   | { type: 'firework'; senderId: string; payload: FireworkBroadcast }
   | { type: 'presence-ping'; senderId: string; ts: number }
   | { type: 'presence-alive'; senderId: string; ts: number }
@@ -44,8 +51,34 @@ function writeStoredOrnaments(storageKey: string, list: SharedOrnament[]): void 
   }
 }
 
+function readStoredActivity(storageKey: string): ActivityLogItem[] {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid: ActivityLogItem[] = [];
+    for (const item of parsed) {
+      const clean = validateActivity(item);
+      if (clean) valid.push(clean);
+    }
+    return valid.sort((a, b) => b.createdAt - a.createdAt).slice(0, MAX_ACTIVITY_ITEMS);
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredActivity(storageKey: string, list: ActivityLogItem[]): void {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(list.slice(0, MAX_ACTIVITY_ITEMS)));
+  } catch {
+    // Ignore storage quota overflow gracefully
+  }
+}
+
 export function createLocalSyncAdapter(roomId: string): TreeSyncAdapter {
   const storageKey = `noelrig:v1:${roomId}:ornaments`;
+  const activityKey = `noelrig:v1:${roomId}:activity`;
   const channelName = `noelrig:v1:${roomId}`;
   const clientId = makeClientId();
 
@@ -55,6 +88,7 @@ export function createLocalSyncAdapter(roomId: string): TreeSyncAdapter {
   const ornamentListeners = new Set<
     (ornaments: SharedOrnament[], added: SharedOrnament[]) => void
   >();
+  const activityListeners = new Set<(items: ActivityLogItem[]) => void>();
   const fireworkListeners = new Set<(fw: FireworkBroadcast) => void>();
   const presenceListeners = new Set<(count: number) => void>();
 
@@ -83,6 +117,11 @@ export function createLocalSyncAdapter(roomId: string): TreeSyncAdapter {
     for (const cb of ornamentListeners) cb(list, added);
   };
 
+  const emitActivity = () => {
+    const list = readStoredActivity(activityKey);
+    for (const cb of activityListeners) cb(list);
+  };
+
   const post = (msg: LocalBusMessage) => {
     try {
       channel?.postMessage(msg);
@@ -98,6 +137,9 @@ export function createLocalSyncAdapter(roomId: string): TreeSyncAdapter {
     switch (msg.type) {
       case 'ornaments-updated':
         emitOrnaments(msg.addedId);
+        break;
+      case 'activity-updated':
+        emitActivity();
         break;
       case 'firework':
         for (const cb of fireworkListeners) cb(msg.payload);
@@ -121,6 +163,8 @@ export function createLocalSyncAdapter(roomId: string): TreeSyncAdapter {
   const handleStorage = (ev: StorageEvent) => {
     if (ev.key === storageKey) {
       emitOrnaments();
+    } else if (ev.key === activityKey) {
+      emitActivity();
     }
   };
 
@@ -201,6 +245,27 @@ export function createLocalSyncAdapter(roomId: string): TreeSyncAdapter {
       return () => {
         presenceListeners.delete(onCount);
       };
+    },
+
+    subscribeActivity(onUpdate) {
+      activityListeners.add(onUpdate);
+      onUpdate(readStoredActivity(activityKey));
+      return () => {
+        activityListeners.delete(onUpdate);
+      };
+    },
+
+    async addActivity(item) {
+      const clean = validateActivity(item);
+      if (!clean) return;
+      const current = readStoredActivity(activityKey);
+      if (current.some((a) => a.id === clean.id)) return;
+      const next = [clean, ...current]
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .slice(0, MAX_ACTIVITY_ITEMS);
+      writeStoredActivity(activityKey, next);
+      emitActivity();
+      post({ type: 'activity-updated', senderId: clientId });
     },
 
     dispose() {

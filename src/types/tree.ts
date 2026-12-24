@@ -46,13 +46,29 @@ export interface SharedOrnament {
   createdAt: number;
 }
 
-export type FireworkStyle = 'chrysanthemum' | 'willow' | 'saturn' | 'crossette';
+export type FireworkStyle =
+  | 'chrysanthemum'
+  | 'willow'
+  | 'saturn'
+  | 'crossette'
+  | 'heart'
+  | 'star'
+  | 'spiral'
+  | 'palm'
+  | 'double-ring'
+  | 'strobe-peony';
 
 export const FIREWORK_STYLES: readonly FireworkStyle[] = [
   'chrysanthemum',
   'willow',
   'saturn',
   'crossette',
+  'heart',
+  'star',
+  'spiral',
+  'palm',
+  'double-ring',
+  'strobe-peony',
 ] as const;
 
 export interface FireworkBroadcast {
@@ -62,6 +78,35 @@ export interface FireworkBroadcast {
   paletteIndex: number;
   seed: number;
   senderId: string;
+  createdAt: number;
+  size?: number;
+  isSwarm?: boolean;
+  swarmCount?: number;
+}
+
+export interface ExpandedFireworkSpec {
+  target: [number, number, number];
+  style: FireworkStyle;
+  paletteIndex: number;
+  seed: number;
+  size: number;
+  delaySec: number;
+}
+
+export type ActivityKind = 'firework' | 'swarm' | 'decorate' | 'remove';
+
+export const ACTIVITY_KINDS: readonly ActivityKind[] = [
+  'firework',
+  'swarm',
+  'decorate',
+  'remove',
+] as const;
+
+export interface ActivityLogItem {
+  id: string;
+  actorName: string;
+  action: string;
+  kind: ActivityKind;
   createdAt: number;
 }
 
@@ -87,3 +132,5 @@ export const MAX_ORNAMENTS_PER_ROOM = 250;
 export const MAX_CAPTION_LENGTH = 40;
 export const MAX_AUTHOR_LENGTH = 16;
 export const MAX_IMAGE_DATA_URL_LENGTH = 220_000;
+export const MAX_ACTIVITY_ITEMS = 30;
+export const MAX_ACTIVITY_ACTION_LENGTH = 64;

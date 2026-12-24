@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import type { SharedOrnament } from '../../types/tree';
+import {
+  FIREWORK_STYLES,
+  type ActivityLogItem,
+  type FireworkBroadcast,
+  type SharedOrnament,
+} from '../../types/tree';
 import {
   canRemoveOrnament,
   createSeededRng,
+  expandSwarmSpecs,
   formatRelativeTime,
   getOrCreateOwnerToken,
   isTapWithinThreshold,
   sanitizeRoomSlug,
+  validateActivity,
   validateOrnament,
 } from '../validation';
 
@@ -115,5 +122,60 @@ describe('validation utilities', () => {
     const second = getOrCreateOwnerToken();
     expect(first.length).toBeGreaterThanOrEqual(8);
     expect(second).toBe(first);
+  });
+
+  it('validates activity log items and rejects invalid or overlong fields', () => {
+    const valid: ActivityLogItem = {
+      id: 'act-1',
+      actorName: 'kristine',
+      action: 'used fireworks',
+      kind: 'firework',
+      createdAt: 1_700_000_000_000,
+    };
+    expect(validateActivity(valid)).toEqual(valid);
+    expect(validateActivity(null)).toBeNull();
+    expect(validateActivity({ ...valid, kind: 'unknown' })).toBeNull();
+    expect(validateActivity({ ...valid, actorName: 'a'.repeat(17) })).toBeNull();
+    expect(validateActivity({ ...valid, action: 'x'.repeat(65) })).toBeNull();
+    expect(validateActivity({ ...valid, createdAt: Number.NaN })).toBeNull();
+  });
+
+  it('expands single fireworks and deterministic multi-shape swarms', () => {
+    const single: FireworkBroadcast = {
+      id: 'fw-s',
+      target: [2, 12, -6],
+      style: 'heart',
+      paletteIndex: 2,
+      seed: 99,
+      senderId: 'u1',
+      createdAt: 1_700_000_000_000,
+      size: 1.35,
+    };
+    const expandedSingle = expandSwarmSpecs(single, 8);
+    expect(expandedSingle).toHaveLength(1);
+    expect(expandedSingle[0].delaySec).toBe(0);
+    expect(expandedSingle[0].size).toBeCloseTo(1.35);
+    expect(expandedSingle[0].style).toBe('heart');
+
+    const swarm: FireworkBroadcast = {
+      ...single,
+      id: 'fw-sw',
+      isSwarm: true,
+      swarmCount: 12,
+      seed: 20261224,
+    };
+    const runA = expandSwarmSpecs(swarm, 8);
+    const runB = expandSwarmSpecs(swarm, 8);
+    expect(runA).toEqual(runB);
+    expect(runA).toHaveLength(12);
+    expect(new Set(runA.map((s) => s.style)).size).toBeGreaterThanOrEqual(4);
+    for (const s of runA) {
+      expect(FIREWORK_STYLES).toContain(s.style);
+      expect(s.size).toBeGreaterThanOrEqual(0.65);
+      expect(s.size).toBeLessThanOrEqual(1.65);
+      expect(s.delaySec).toBeGreaterThanOrEqual(0);
+    }
+    // Final climax shells are staggered later than the first wave
+    expect(runA[runA.length - 1].delaySec).toBeGreaterThan(runA[0].delaySec);
   });
 });

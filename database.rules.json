@@ -16,6 +16,14 @@
             ".write": true,
             ".validate": "!newData.exists() || (newData.hasChildren(['id', 'target', 'style', 'paletteIndex', 'seed', 'senderId', 'createdAt']) && newData.child('createdAt').isNumber() && newData.child('style').isString())"
           }
+        },
+        "activity": {
+          ".read": true,
+          ".indexOn": ["createdAt"],
+          "$activityId": {
+            ".write": true,
+            ".validate": "!newData.exists() || (newData.hasChildren(['id', 'actorName', 'action', 'kind', 'createdAt']) && newData.child('actorName').isString() && newData.child('action').isString() && newData.child('createdAt').isNumber())"
+          }
         }
       }
     }

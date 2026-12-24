@@ -117,53 +117,62 @@ class HolidayAudioEngine {
     osc.stop(now + 0.58);
   }
 
-  playFireworkBurst(style: FireworkStyle = 'chrysanthemum'): void {
+  playFireworkBurst(style: FireworkStyle = 'chrysanthemum', size = 1): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const s = Math.min(1.65, Math.max(0.6, size));
 
-    // Warm sub-bass shell thump
+    // Warm sub-bass shell thump scaled by shell size (bigger = deeper & punchier)
     const sub = ctx.createOscillator();
     const subGain = ctx.createGain();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(style === 'willow' ? 110 : 132, now);
-    sub.frequency.exponentialRampToValueAtTime(30, now + 0.42);
-    subGain.gain.setValueAtTime(0.24, now);
-    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+    const baseSubFreq = (style === 'willow' || style === 'palm' ? 112 : 138) / Math.pow(s, 0.35);
+    sub.frequency.setValueAtTime(baseSubFreq, now);
+    sub.frequency.exponentialRampToValueAtTime(26 + (1.6 - s) * 8, now + 0.38 * s);
+    subGain.gain.setValueAtTime(Math.min(0.28, 0.17 * s), now);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.42 * s);
     sub.connect(subGain);
     subGain.connect(ctx.destination);
     sub.start(now);
-    sub.stop(now + 0.48);
+    sub.stop(now + 0.45 * s);
 
     // Primary bloom roar
-    const dur = style === 'willow' ? 1.55 : style === 'crossette' ? 1.35 : 1.1;
+    const dur =
+      (style === 'willow' || style === 'palm'
+        ? 1.5
+        : style === 'crossette' || style === 'strobe-peony'
+          ? 1.35
+          : 1.05) *
+      (0.8 + s * 0.25);
     const len = Math.floor(ctx.sampleRate * dur);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buf.getChannelData(0);
+    const crackly = style === 'crossette' || style === 'strobe-peony';
     for (let i = 0; i < len; i++) {
-      const env = Math.pow(1 - i / len, style === 'willow' ? 1.45 : 1.9);
-      const crackle = style === 'crossette' && i / len > 0.35 && Math.random() > 0.94 ? 2.4 : 0.65;
+      const env = Math.pow(1 - i / len, style === 'willow' ? 1.4 : 1.85);
+      const crackle = crackly && i / len > 0.3 && Math.random() > 0.93 ? 2.5 : 0.65;
       data[i] = (Math.random() * 2 - 1) * env * crackle;
     }
     const noise = ctx.createBufferSource();
     noise.buffer = buf;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(style === 'crossette' ? 3200 : 2100, now);
-    lp.frequency.exponentialRampToValueAtTime(340, now + dur);
+    lp.frequency.setValueAtTime(crackly ? 3400 : 2100 + (1.2 - s) * 400, now);
+    lp.frequency.exponentialRampToValueAtTime(320, now + dur);
     const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.18, now);
+    nGain.gain.setValueAtTime(Math.min(0.22, 0.13 * s), now);
     nGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
     noise.connect(lp);
     lp.connect(nGain);
     nGain.connect(ctx.destination);
     noise.start(now);
 
-    // Delayed delicate crackle pops for crossette / chrysanthemum
-    if (style === 'crossette' || style === 'chrysanthemum') {
-      const pops = style === 'crossette' ? 5 : 2;
+    // Delayed delicate crackle pops
+    if (crackly || style === 'chrysanthemum' || style === 'star') {
+      const pops = style === 'crossette' || style === 'strobe-peony' ? 5 : 2;
       for (let i = 0; i < pops; i++) {
-        const t = now + 0.28 + i * 0.08 + Math.random() * 0.09;
+        const t = now + 0.26 + i * 0.08 + Math.random() * 0.09;
         const popLen = Math.floor(ctx.sampleRate * 0.05);
         const popBuf = ctx.createBuffer(1, popLen, ctx.sampleRate);
         const popData = popBuf.getChannelData(0);
@@ -176,7 +185,7 @@ class HolidayAudioEngine {
         hp.type = 'highpass';
         hp.frequency.value = 1800;
         const pGain = ctx.createGain();
-        pGain.gain.setValueAtTime(0.06, t);
+        pGain.gain.setValueAtTime(0.055 * Math.min(1.2, s), t);
         pGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
         popSrc.connect(hp);
         hp.connect(pGain);

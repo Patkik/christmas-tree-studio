@@ -27,11 +27,13 @@ import {
 } from 'firebase/firestore';
 import {
   FIREWORK_STYLES,
+  MAX_ACTIVITY_ITEMS,
   MAX_ORNAMENTS_PER_ROOM,
+  type ActivityLogItem,
   type FireworkBroadcast,
   type SharedOrnament,
 } from '../types/tree';
-import { validateOrnament } from '../utils/validation';
+import { validateActivity, validateOrnament } from '../utils/validation';
 import type { TreeSyncAdapter } from './syncTypes';
 
 interface FirebaseEnvConfig {
@@ -80,6 +82,16 @@ function isValidFirework(val: unknown): val is FireworkBroadcast {
   if (!r.target.every((n) => typeof n === 'number' && Number.isFinite(n))) return false;
   if (typeof r.paletteIndex !== 'number' || typeof r.seed !== 'number') return false;
   if (typeof r.createdAt !== 'number' || !Number.isFinite(r.createdAt)) return false;
+  if (r.size !== undefined && (typeof r.size !== 'number' || !Number.isFinite(r.size) || r.size < 0.4 || r.size > 2.0)) {
+    return false;
+  }
+  if (r.isSwarm !== undefined && typeof r.isSwarm !== 'boolean') return false;
+  if (
+    r.swarmCount !== undefined &&
+    (typeof r.swarmCount !== 'number' || !Number.isFinite(r.swarmCount) || r.swarmCount < 1 || r.swarmCount > 20)
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -98,6 +110,7 @@ export function createFirebaseSyncAdapter(
   const ornamentsCol = collection(db, 'rooms', roomId, 'ornaments');
   const fireworksCol = collection(db, 'rooms', roomId, 'fireworks');
   const presenceCol = collection(db, 'rooms', roomId, 'presence');
+  const activityCol = collection(db, 'rooms', roomId, 'activity');
 
   const seenOrnamentIds = new Set<string>();
   let initialSnapshotDone = false;
@@ -284,6 +297,28 @@ export function createFirebaseSyncAdapter(
         unsubSnapshot();
         deleteDoc(myDocRef).catch(() => undefined);
       };
+    },
+
+    subscribeActivity(onUpdate) {
+      const q = fsQuery(activityCol, orderBy('createdAt', 'desc'), limit(MAX_ACTIVITY_ITEMS));
+      return onSnapshot(
+        q,
+        (snapshot) => {
+          const items: ActivityLogItem[] = [];
+          snapshot.forEach((docSnap) => {
+            const parsed = validateActivity(docSnap.data());
+            if (parsed) items.push(parsed);
+          });
+          onUpdate(items);
+        },
+        () => undefined,
+      );
+    },
+
+    async addActivity(item) {
+      const clean = validateActivity(item);
+      if (!clean) return;
+      await setDoc(doc(db, 'rooms', roomId, 'activity', clean.id), clean);
     },
   };
 }

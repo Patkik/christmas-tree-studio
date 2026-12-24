@@ -46,8 +46,13 @@ service cloud.firestore {
         && request.resource.data.id == fireworkId
         && request.resource.data.target is list
         && request.resource.data.target.size() == 3
-        && request.resource.data.style in ['chrysanthemum', 'willow', 'saturn', 'crossette']
-        && request.resource.data.createdAt is number;
+        && request.resource.data.style is string
+        && request.resource.data.style.size() > 0
+        && request.resource.data.style.size() <= 24
+        && request.resource.data.createdAt is number
+        && (!('size' in request.resource.data) || (request.resource.data.size is number && request.resource.data.size >= 0.4 && request.resource.data.size <= 2.0))
+        && (!('isSwarm' in request.resource.data) || request.resource.data.isSwarm is bool)
+        && (!('swarmCount' in request.resource.data) || (request.resource.data.swarmCount is number && request.resource.data.swarmCount >= 1 && request.resource.data.swarmCount <= 20));
 
       allow update: if false;
     }
@@ -57,6 +62,25 @@ service cloud.firestore {
 
       allow create, update: if request.resource.data.keys().hasOnly(['ts'])
         && request.resource.data.ts is number;
+    }
+
+    match /rooms/{roomId}/activity/{activityId} {
+      allow read: if true;
+
+      allow create: if request.resource.data.keys().hasAll([
+          'id', 'actorName', 'action', 'kind', 'createdAt'
+        ])
+        && request.resource.data.id == activityId
+        && request.resource.data.actorName is string
+        && request.resource.data.actorName.size() > 0
+        && request.resource.data.actorName.size() <= 16
+        && request.resource.data.action is string
+        && request.resource.data.action.size() > 0
+        && request.resource.data.action.size() <= 64
+        && request.resource.data.kind in ['firework', 'swarm', 'decorate', 'remove']
+        && request.resource.data.createdAt is number;
+
+      allow update, delete: if false;
     }
   }
 }
