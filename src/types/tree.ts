@@ -1,0 +1,89 @@
+export type OrnamentType =
+  | 'polaroid'
+  | 'photo-bauble'
+  | 'duck'
+  | 'cat'
+  | 'rocket'
+  | 'disco'
+  | 'candy'
+  | 'gift'
+  | 'bell';
+
+export const ORNAMENT_TYPES: readonly OrnamentType[] = [
+  'polaroid',
+  'photo-bauble',
+  'duck',
+  'cat',
+  'rocket',
+  'disco',
+  'candy',
+  'gift',
+  'bell',
+] as const;
+
+export const RANDOM_PROP_TYPES: readonly Exclude<OrnamentType, 'polaroid' | 'photo-bauble'>[] = [
+  'duck',
+  'cat',
+  'rocket',
+  'disco',
+  'candy',
+  'gift',
+  'bell',
+] as const;
+
+export interface SharedOrnament {
+  id: string;
+  type: OrnamentType;
+  imageDataUrl?: string;
+  caption?: string;
+  authorName?: string;
+  color?: string;
+  boneName: string;
+  localPosition: [number, number, number];
+  normal: [number, number, number];
+  scale: number;
+  ownerToken: string;
+  createdAt: number;
+}
+
+export type FireworkStyle = 'chrysanthemum' | 'willow' | 'saturn' | 'crossette';
+
+export const FIREWORK_STYLES: readonly FireworkStyle[] = [
+  'chrysanthemum',
+  'willow',
+  'saturn',
+  'crossette',
+] as const;
+
+export interface FireworkBroadcast {
+  id: string;
+  target: [number, number, number];
+  style: FireworkStyle;
+  paletteIndex: number;
+  seed: number;
+  senderId: string;
+  createdAt: number;
+}
+
+export interface PlacementDraft {
+  type: OrnamentType | 'surprise';
+  imageDataUrl?: string;
+  caption?: string;
+  authorName?: string;
+  color?: string;
+}
+
+export interface SpringConfig {
+  stiffness: number;
+  damping: number;
+}
+
+export const DEFAULT_SPRING_CONFIG: SpringConfig = {
+  stiffness: 22,
+  damping: 3.6,
+};
+
+export const MAX_ORNAMENTS_PER_ROOM = 250;
+export const MAX_CAPTION_LENGTH = 40;
+export const MAX_AUTHOR_LENGTH = 16;
+export const MAX_IMAGE_DATA_URL_LENGTH = 220_000;

@@ -1,0 +1,23 @@
+{
+  "rules": {
+    "rooms": {
+      "$roomId": {
+        "presence": {
+          ".read": true,
+          "$clientId": {
+            ".write": true,
+            ".validate": "!newData.exists() || (newData.hasChildren(['ts']) && newData.child('ts').isNumber())"
+          }
+        },
+        "fireworks": {
+          ".read": true,
+          ".indexOn": ["createdAt"],
+          "$fireworkId": {
+            ".write": true,
+            ".validate": "!newData.exists() || (newData.hasChildren(['id', 'target', 'style', 'paletteIndex', 'seed', 'senderId', 'createdAt']) && newData.child('createdAt').isNumber() && newData.child('style').isString())"
+          }
+        }
+      }
+    }
+  }
+}

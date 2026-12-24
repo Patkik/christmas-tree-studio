@@ -1,0 +1,169 @@
+import {
+  MAX_AUTHOR_LENGTH,
+  MAX_CAPTION_LENGTH,
+  MAX_IMAGE_DATA_URL_LENGTH,
+  ORNAMENT_TYPES,
+  type OrnamentType,
+  type SharedOrnament,
+} from '../types/tree';
+
+const OWNER_TOKEN_STORAGE_KEY = 'noelrig:ownerToken';
+const DATA_URL_IMAGE_RE = /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function sanitizeRoomSlug(raw: string | null): string {
+  if (!raw) return 'global-tree';
+  const normalized = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/g, '');
+  return normalized || 'global-tree';
+}
+
+function isFiniteTuple3(val: unknown): val is [number, number, number] {
+  return (
+    Array.isArray(val) &&
+    val.length === 3 &&
+    val.every((n) => typeof n === 'number' && Number.isFinite(n))
+  );
+}
+
+export function validateOrnament(raw: unknown): SharedOrnament | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+
+  if (typeof r.id !== 'string' || r.id.trim().length === 0 || r.id.length > 128) return null;
+  if (typeof r.type !== 'string' || !(ORNAMENT_TYPES as readonly string[]).includes(r.type)) {
+    return null;
+  }
+  if (typeof r.boneName !== 'string' || r.boneName.trim().length === 0 || r.boneName.length > 80) {
+    return null;
+  }
+  if (!isFiniteTuple3(r.localPosition) || !isFiniteTuple3(r.normal)) return null;
+  if (typeof r.scale !== 'number' || !Number.isFinite(r.scale) || r.scale < 0.25 || r.scale > 2.5) {
+    return null;
+  }
+  if (
+    typeof r.ownerToken !== 'string' ||
+    r.ownerToken.trim().length < 8 ||
+    r.ownerToken.length > 128
+  ) {
+    return null;
+  }
+  if (typeof r.createdAt !== 'number' || !Number.isFinite(r.createdAt) || r.createdAt < 0) {
+    return null;
+  }
+
+  let caption: string | undefined;
+  if (r.caption !== undefined) {
+    if (typeof r.caption !== 'string') return null;
+    const trimmed = r.caption.trim();
+    if (trimmed.length > MAX_CAPTION_LENGTH) return null;
+    if (trimmed.length > 0) caption = trimmed;
+  }
+
+  let authorName: string | undefined;
+  if (r.authorName !== undefined) {
+    if (typeof r.authorName !== 'string') return null;
+    const trimmed = r.authorName.trim();
+    if (trimmed.length > MAX_AUTHOR_LENGTH) return null;
+    if (trimmed.length > 0) authorName = trimmed;
+  }
+
+  let imageDataUrl: string | undefined;
+  if (r.imageDataUrl !== undefined) {
+    if (
+      typeof r.imageDataUrl !== 'string' ||
+      r.imageDataUrl.length > MAX_IMAGE_DATA_URL_LENGTH ||
+      !DATA_URL_IMAGE_RE.test(r.imageDataUrl)
+    ) {
+      return null;
+    }
+    imageDataUrl = r.imageDataUrl;
+  }
+
+  let color: string | undefined;
+  if (r.color !== undefined) {
+    if (typeof r.color !== 'string' || !HEX_COLOR_RE.test(r.color)) return null;
+    color = r.color;
+  }
+
+  return {
+    id: r.id.trim(),
+    type: r.type as OrnamentType,
+    boneName: r.boneName.trim(),
+    localPosition: [r.localPosition[0], r.localPosition[1], r.localPosition[2]],
+    normal: [r.normal[0], r.normal[1], r.normal[2]],
+    scale: r.scale,
+    ownerToken: r.ownerToken.trim(),
+    createdAt: r.createdAt,
+    ...(imageDataUrl ? { imageDataUrl } : {}),
+    ...(caption ? { caption } : {}),
+    ...(authorName ? { authorName } : {}),
+    ...(color ? { color } : {}),
+  };
+}
+
+export function isTapWithinThreshold(
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+  maxPx = 6,
+): boolean {
+  return Math.hypot(end.x - start.x, end.y - start.y) < maxPx;
+}
+
+export function canRemoveOrnament(
+  ornament: SharedOrnament,
+  localOwnerToken: string,
+  urlSearch: string,
+  configuredAdminKey?: string,
+): boolean {
+  if (ornament.ownerToken === localOwnerToken) return true;
+  const params = new URLSearchParams(urlSearch);
+  const adminParam = params.get('admin');
+  if (!adminParam) return false;
+  if (configuredAdminKey) {
+    return adminParam === configuredAdminKey;
+  }
+  return adminParam === 'true';
+}
+
+/** Deterministic Mulberry32 PRNG returning numbers in [0, 1). */
+export function createSeededRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function formatRelativeTime(timestampMs: number, nowMs = Date.now()): string {
+  const diffSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
+  if (diffSec < 45) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d ago`;
+}
+
+export function getOrCreateOwnerToken(): string {
+  try {
+    const existing = localStorage.getItem(OWNER_TOKEN_STORAGE_KEY);
+    if (existing && existing.length >= 8) return existing;
+    const created =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `own_${crypto.randomUUID()}`
+        : `own_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+    localStorage.setItem(OWNER_TOKEN_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return `own_mem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}

@@ -1,0 +1,40 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /rooms/{roomId}/ornaments/{ornamentId} {
+      allow read: if true;
+
+      allow create: if request.resource.data.keys().hasAll([
+          'id', 'type', 'boneName', 'localPosition', 'normal', 'scale', 'ownerToken', 'createdAt'
+        ])
+        && request.resource.data.id == ornamentId
+        && request.resource.data.type in [
+          'polaroid', 'photo-bauble', 'duck', 'cat', 'rocket', 'disco', 'candy', 'gift', 'bell'
+        ]
+        && request.resource.data.boneName is string
+        && request.resource.data.boneName.size() > 0
+        && request.resource.data.boneName.size() <= 80
+        && request.resource.data.ownerToken is string
+        && request.resource.data.ownerToken.size() >= 8
+        && request.resource.data.ownerToken.size() <= 128
+        && request.resource.data.localPosition is list
+        && request.resource.data.localPosition.size() == 3
+        && request.resource.data.normal is list
+        && request.resource.data.normal.size() == 3
+        && request.resource.data.scale is number
+        && request.resource.data.scale >= 0.25
+        && request.resource.data.scale <= 2.5
+        && request.resource.data.createdAt is number
+        && (!('caption' in request.resource.data) || (request.resource.data.caption is string && request.resource.data.caption.size() <= 40))
+        && (!('authorName' in request.resource.data) || (request.resource.data.authorName is string && request.resource.data.authorName.size() <= 16))
+        && (!('imageDataUrl' in request.resource.data) || (request.resource.data.imageDataUrl is string && request.resource.data.imageDataUrl.size() <= 220000));
+
+      allow update: if false;
+
+      // Owners can delete using a matching ownerToken header/field via client check;
+      // for stronger multi-user guarantees enable Firebase Anonymous Auth and check request.auth.uid.
+      allow delete: if true;
+    }
+  }
+}
