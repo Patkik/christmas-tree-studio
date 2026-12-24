@@ -1,5 +1,6 @@
 import { Check, Share2, User, Volume2, VolumeX, X } from 'lucide-react';
 import { useState } from 'react';
+import type { SyncStatus } from '../services/syncTypes';
 
 interface TopHudProps {
   onlineCount: number;
@@ -7,6 +8,7 @@ interface TopHudProps {
   roomId: string;
   displayName: string;
   onEditName: () => void;
+  syncStatus: SyncStatus;
   muted: boolean;
   onToggleMute: () => void;
   promptMode: 'none' | 'place' | 'aim';
@@ -19,6 +21,7 @@ export function TopHud({
   roomId,
   displayName,
   onEditName,
+  syncStatus,
   muted,
   onToggleMute,
   promptMode,
@@ -48,12 +51,32 @@ export function TopHud({
     <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-start justify-between gap-3 p-3 sm:p-4">
       {/* Top-Left Live Presence & Ornament Count Pill */}
       <div className="studio-surface pointer-events-auto flex h-10 items-center gap-2.5 rounded-full px-3.5 text-xs font-medium text-neutral-100 shadow-lg">
-        <span className="flex items-center gap-2" aria-live="polite">
+        <span
+          className="flex items-center gap-2"
+          aria-live="polite"
+          title={
+            syncStatus.state === 'error'
+              ? syncStatus.message || 'Cloud sync unavailable'
+              : syncStatus.state === 'connecting'
+                ? 'Connecting to shared room...'
+                : 'Live sync connected'
+          }
+        >
           <span
-            className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]"
+            className={`h-2 w-2 rounded-full ${
+              syncStatus.state === 'error'
+                ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]'
+                : syncStatus.state === 'connecting'
+                  ? 'animate-pulse bg-neutral-400'
+                  : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]'
+            }`}
             aria-hidden="true"
           />
-          <span className="tabular-nums">{Math.max(1, onlineCount)} online</span>
+          <span className="tabular-nums">
+            {syncStatus.state === 'error'
+              ? 'Sync offline'
+              : `${Math.max(1, onlineCount)} online`}
+          </span>
         </span>
         <span className="h-3.5 w-px bg-white/15" aria-hidden="true" />
         <span className="tabular-nums text-neutral-300">

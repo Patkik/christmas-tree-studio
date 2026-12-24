@@ -1,6 +1,6 @@
 import { Bone, RotateCcw, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { SyncMode } from '../services/syncTypes';
+import type { SyncMode, SyncStatus } from '../services/syncTypes';
 import type { SpringConfig } from '../types/tree';
 
 interface DebugRigPanelProps {
@@ -8,6 +8,7 @@ interface DebugRigPanelProps {
   boneCount: number;
   isCustomGlb: boolean;
   syncMode: SyncMode;
+  syncStatus: SyncStatus;
   showSkeleton: boolean;
   onToggleSkeleton: () => void;
   springConfig: SpringConfig;
@@ -22,6 +23,7 @@ export function DebugRigPanel({
   boneCount,
   isCustomGlb,
   syncMode,
+  syncStatus,
   showSkeleton,
   onToggleSkeleton,
   springConfig,
@@ -51,6 +53,15 @@ export function DebugRigPanel({
           {syncMode === 'firebase' ? 'Firebase' : 'Local'}
         </span>
       </div>
+
+      {syncStatus.state === 'error' && (
+        <div className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-2 text-[11px] leading-snug text-rose-200">
+          <div className="font-mono text-[10px] font-semibold uppercase text-rose-300">
+            {syncStatus.code || 'sync-error'}
+          </div>
+          <div className="mt-0.5 break-words text-rose-100/90">{syncStatus.message}</div>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-2 font-mono text-[11px]">
         <div className="rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5">

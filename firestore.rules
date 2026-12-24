@@ -61,7 +61,7 @@ service cloud.firestore {
       allow read, delete: if true;
 
       allow create, update: if request.resource.data.keys().hasOnly(['ts'])
-        && request.resource.data.ts is number;
+        && (request.resource.data.ts is timestamp || request.resource.data.ts is number);
     }
 
     match /rooms/{roomId}/activity/{activityId} {

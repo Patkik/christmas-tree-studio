@@ -22,8 +22,9 @@ import {
   onSnapshot,
   orderBy,
   query as fsQuery,
+  serverTimestamp as fsServerTimestamp,
   setDoc,
-  where,
+  type Timestamp,
 } from 'firebase/firestore';
 import {
   FIREWORK_STYLES,
@@ -34,7 +35,7 @@ import {
   type SharedOrnament,
 } from '../types/tree';
 import { validateActivity, validateOrnament } from '../utils/validation';
-import type { TreeSyncAdapter } from './syncTypes';
+import type { SyncStatus, TreeSyncAdapter } from './syncTypes';
 
 interface FirebaseEnvConfig {
   apiKey: string;
@@ -82,17 +83,31 @@ function isValidFirework(val: unknown): val is FireworkBroadcast {
   if (!r.target.every((n) => typeof n === 'number' && Number.isFinite(n))) return false;
   if (typeof r.paletteIndex !== 'number' || typeof r.seed !== 'number') return false;
   if (typeof r.createdAt !== 'number' || !Number.isFinite(r.createdAt)) return false;
-  if (r.size !== undefined && (typeof r.size !== 'number' || !Number.isFinite(r.size) || r.size < 0.4 || r.size > 2.0)) {
+  if (
+    r.size !== undefined &&
+    (typeof r.size !== 'number' || !Number.isFinite(r.size) || r.size < 0.4 || r.size > 2.0)
+  ) {
     return false;
   }
   if (r.isSwarm !== undefined && typeof r.isSwarm !== 'boolean') return false;
   if (
     r.swarmCount !== undefined &&
-    (typeof r.swarmCount !== 'number' || !Number.isFinite(r.swarmCount) || r.swarmCount < 1 || r.swarmCount > 20)
+    (typeof r.swarmCount !== 'number' ||
+      !Number.isFinite(r.swarmCount) ||
+      r.swarmCount < 1 ||
+      r.swarmCount > 20)
   ) {
     return false;
   }
   return true;
+}
+
+function toTimestampMillis(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (val && typeof val === 'object' && typeof (val as Timestamp).toMillis === 'function') {
+    return (val as Timestamp).toMillis();
+  }
+  return null;
 }
 
 export function createFirebaseSyncAdapter(
@@ -115,16 +130,51 @@ export function createFirebaseSyncAdapter(
   const seenOrnamentIds = new Set<string>();
   let initialSnapshotDone = false;
 
+  const statusListeners = new Set<(status: SyncStatus) => void>();
+  let currentStatus: SyncStatus = { state: 'connecting' };
+
+  const reportStatus = (next: SyncStatus) => {
+    currentStatus = next;
+    for (const cb of statusListeners) cb(next);
+  };
+
+  const reportError = (err: unknown) => {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code ?? 'unknown')
+        : 'sync-error';
+    const message =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'string'
+          ? err
+          : 'Cloud sync failed';
+    console.error('[NoelRig Sync]', code, message);
+    reportStatus({ state: 'error', code, message });
+  };
+
   return {
     mode: 'firebase',
     roomId,
     clientId,
+
+    subscribeStatus(onStatus) {
+      statusListeners.add(onStatus);
+      onStatus(currentStatus);
+      return () => {
+        statusListeners.delete(onStatus);
+      };
+    },
 
     subscribeOrnaments(onUpdate, onError) {
       const q = fsQuery(ornamentsCol, orderBy('createdAt', 'asc'), limit(MAX_ORNAMENTS_PER_ROOM));
       return onSnapshot(
         q,
         (snapshot) => {
+          if (!snapshot.metadata.fromCache) {
+            reportStatus({ state: 'connected' });
+          }
+
           const all: SharedOrnament[] = [];
           const added: SharedOrnament[] = [];
 
@@ -142,6 +192,7 @@ export function createFirebaseSyncAdapter(
           onUpdate(all, added);
         },
         (err) => {
+          reportError(err);
           onError?.(err);
         },
       );
@@ -150,7 +201,6 @@ export function createFirebaseSyncAdapter(
     async addOrnament(ornament) {
       const validated = validateOrnament(ornament);
       if (!validated) throw new Error('Invalid ornament payload');
-      // Strip undefined optional fields for Firestore compatibility
       const cleanDoc: Record<string, unknown> = {
         id: validated.id,
         type: validated.type,
@@ -166,40 +216,60 @@ export function createFirebaseSyncAdapter(
       if (validated.authorName) cleanDoc.authorName = validated.authorName;
       if (validated.color) cleanDoc.color = validated.color;
 
-      await setDoc(doc(db, 'rooms', roomId, 'ornaments', validated.id), cleanDoc);
+      try {
+        await setDoc(doc(db, 'rooms', roomId, 'ornaments', validated.id), cleanDoc);
+      } catch (err) {
+        reportError(err);
+      }
     },
 
     async removeOrnament(ornamentId) {
-      await deleteDoc(doc(db, 'rooms', roomId, 'ornaments', ornamentId));
+      try {
+        await deleteDoc(doc(db, 'rooms', roomId, 'ornaments', ornamentId));
+      } catch (err) {
+        reportError(err);
+      }
     },
 
     subscribeFireworks(onFirework) {
-      const sessionStart = Date.now() - 1500;
       const seen = new Set<string>();
 
       if (rtdb) {
+        const sessionStart = Date.now() - 1500;
         const fwRef = query(
           ref(rtdb, `rooms/${roomId}/fireworks`),
           orderByChild('createdAt'),
           startAt(sessionStart),
         );
-        return onChildAdded(fwRef, (snap) => {
-          const val = snap.val();
-          if (!isValidFirework(val) || seen.has(val.id) || val.senderId === clientId) return;
-          seen.add(val.id);
-          onFirework(val);
-        });
+        return onChildAdded(
+          fwRef,
+          (snap) => {
+            const val = snap.val();
+            if (!isValidFirework(val) || seen.has(val.id) || val.senderId === clientId) return;
+            seen.add(val.id);
+            onFirework(val);
+          },
+          reportError,
+        );
       }
 
-      const fwQuery = fsQuery(
-        fireworksCol,
-        where('createdAt', '>=', sessionStart),
-        orderBy('createdAt', 'asc'),
-        limit(25),
-      );
+      // Clock-skew-proof Firestore listener: seed existing IDs on first snapshot,
+      // then emit only newly added documents created after join.
+      let initialized = false;
+      const fwQuery = fsQuery(fireworksCol, orderBy('createdAt', 'desc'), limit(20));
       return onSnapshot(
         fwQuery,
         (snapshot) => {
+          if (!initialized) {
+            snapshot.forEach((docSnap) => {
+              seen.add(docSnap.id);
+              const val = docSnap.data();
+              if (val && typeof val.id === 'string') seen.add(val.id);
+            });
+            initialized = true;
+            return;
+          }
+
           snapshot.docChanges().forEach((change) => {
             if (change.type !== 'added') return;
             const val = change.doc.data();
@@ -208,25 +278,29 @@ export function createFirebaseSyncAdapter(
             onFirework(val);
           });
         },
-        () => undefined,
+        reportError,
       );
     },
 
     async broadcastFirework(fw) {
-      if (rtdb) {
-        const listRef = ref(rtdb, `rooms/${roomId}/fireworks`);
-        const entryRef = await push(listRef, fw);
-        window.setTimeout(() => {
-          remove(entryRef).catch(() => undefined);
-        }, 6000);
-        return;
-      }
+      try {
+        if (rtdb) {
+          const listRef = ref(rtdb, `rooms/${roomId}/fireworks`);
+          const entryRef = await push(listRef, fw);
+          window.setTimeout(() => {
+            remove(entryRef).catch(() => undefined);
+          }, 6000);
+          return;
+        }
 
-      const entryRef = doc(db, 'rooms', roomId, 'fireworks', fw.id);
-      await setDoc(entryRef, fw);
-      window.setTimeout(() => {
-        deleteDoc(entryRef).catch(() => undefined);
-      }, 6000);
+        const entryRef = doc(db, 'rooms', roomId, 'fireworks', fw.id);
+        await setDoc(entryRef, fw);
+        window.setTimeout(() => {
+          deleteDoc(entryRef).catch(() => undefined);
+        }, 6000);
+      } catch (err) {
+        reportError(err);
+      }
     },
 
     subscribePresence(onCount) {
@@ -235,20 +309,28 @@ export function createFirebaseSyncAdapter(
         const roomPresenceRef = ref(rtdb, `rooms/${roomId}/presence`);
         const connectedRef = ref(rtdb, '.info/connected');
 
-        const unsubConn = onValue(connectedRef, (snap) => {
-          if (snap.val() === true) {
-            onDisconnect(myRef)
-              .remove()
-              .then(() => set(myRef, { ts: rtdbServerTimestamp() }))
-              .catch(() => undefined);
-          }
-        });
+        const unsubConn = onValue(
+          connectedRef,
+          (snap) => {
+            if (snap.val() === true) {
+              onDisconnect(myRef)
+                .remove()
+                .then(() => set(myRef, { ts: rtdbServerTimestamp() }))
+                .catch(reportError);
+            }
+          },
+          reportError,
+        );
 
-        const unsubCount = onValue(roomPresenceRef, (snap) => {
-          const val = snap.val() as Record<string, unknown> | null;
-          const count = val ? Object.keys(val).length : 1;
-          onCount(Math.max(1, count));
-        });
+        const unsubCount = onValue(
+          roomPresenceRef,
+          (snap) => {
+            const val = snap.val() as Record<string, unknown> | null;
+            const count = val ? Object.keys(val).length : 1;
+            onCount(Math.max(1, count));
+          },
+          reportError,
+        );
 
         return () => {
           unsubConn();
@@ -259,7 +341,7 @@ export function createFirebaseSyncAdapter(
 
       const myDocRef = doc(db, 'rooms', roomId, 'presence', clientId);
       const writeHeartbeat = () => {
-        setDoc(myDocRef, { ts: Date.now() }).catch(() => undefined);
+        setDoc(myDocRef, { ts: fsServerTimestamp() }).catch(reportError);
       };
       writeHeartbeat();
 
@@ -275,18 +357,29 @@ export function createFirebaseSyncAdapter(
 
       const unsubSnapshot = onSnapshot(
         presenceCol,
+        { includeMetadataChanges: false },
         (snapshot) => {
-          const now = Date.now();
-          let activeCount = 0;
+          // Compare presence heartbeats against the latest server timestamp
+          // so differing device clocks never hide active visitors.
+          let latestServerMs = 0;
+          const docTimes: (number | null)[] = [];
           snapshot.forEach((docSnap) => {
             const data = docSnap.data() as { ts?: unknown };
-            if (typeof data.ts === 'number' && now - data.ts < FIRESTORE_PRESENCE_TTL_MS) {
+            const ms = toTimestampMillis(data.ts);
+            docTimes.push(ms);
+            if (ms !== null && ms > latestServerMs) latestServerMs = ms;
+          });
+
+          let activeCount = 0;
+          for (const ms of docTimes) {
+            if (ms === null || latestServerMs === 0 || latestServerMs - ms < FIRESTORE_PRESENCE_TTL_MS) {
               activeCount += 1;
             }
-          });
+          }
           onCount(Math.max(1, activeCount));
         },
-        () => {
+        (err) => {
+          reportError(err);
           onCount(1);
         },
       );
@@ -311,14 +404,18 @@ export function createFirebaseSyncAdapter(
           });
           onUpdate(items);
         },
-        () => undefined,
+        reportError,
       );
     },
 
     async addActivity(item) {
       const clean = validateActivity(item);
       if (!clean) return;
-      await setDoc(doc(db, 'rooms', roomId, 'activity', clean.id), clean);
+      try {
+        await setDoc(doc(db, 'rooms', roomId, 'activity', clean.id), clean);
+      } catch (err) {
+        reportError(err);
+      }
     },
   };
 }

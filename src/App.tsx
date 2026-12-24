@@ -17,6 +17,7 @@ import {
 } from './scene/rigEngine';
 import { parseUploadedGlb, tryLoadDefaultGlb } from './scene/treeLoader';
 import { createSyncAdapter } from './services/createSyncAdapter';
+import type { SyncStatus } from './services/syncTypes';
 import {
   DEFAULT_SPRING_CONFIG,
   FIREWORK_STYLES,
@@ -77,6 +78,7 @@ export function App() {
 
   const syncAdapterRef = useRef<ReturnType<typeof createSyncAdapter> | null>(null);
   const [syncMode, setSyncMode] = useState<'firebase' | 'local'>('local');
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>({ state: 'connecting' });
 
   const [rig, setRig] = useState<RigHandle>(() => buildProceduralRiggedTree());
   const rigRef = useRef<RigHandle>(rig);
@@ -178,6 +180,11 @@ export function App() {
     const adapter = createSyncAdapter(roomId);
     syncAdapterRef.current = adapter;
     setSyncMode(adapter.mode);
+    setSyncStatus(adapter.mode === 'firebase' ? { state: 'connecting' } : { state: 'connected' });
+
+    const unsubStatus = adapter.subscribeStatus?.((status) => {
+      setSyncStatus(status);
+    });
 
     const unsubOrnaments = adapter.subscribeOrnaments((list, added) => {
       setOrnaments(list);
@@ -211,6 +218,7 @@ export function App() {
     });
 
     return () => {
+      unsubStatus?.();
       unsubOrnaments();
       unsubFireworks();
       unsubPresence();
@@ -480,6 +488,7 @@ export function App() {
         roomId={roomId}
         displayName={hasConfirmedName ? authorName : ''}
         onEditName={() => setShowNamePrompt(true)}
+        syncStatus={syncStatus}
         muted={muted}
         onToggleMute={handleToggleMute}
         promptMode={promptMode}
@@ -536,6 +545,7 @@ export function App() {
           boneCount={rig.bones.length}
           isCustomGlb={rig.isCustomGlb}
           syncMode={syncMode}
+          syncStatus={syncStatus}
           showSkeleton={showSkeleton}
           onToggleSkeleton={() => setShowSkeleton((prev) => !prev)}
           springConfig={springConfig}

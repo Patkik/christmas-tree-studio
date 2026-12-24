@@ -2,6 +2,12 @@ import type { ActivityLogItem, FireworkBroadcast, SharedOrnament } from '../type
 
 export type SyncMode = 'firebase' | 'local';
 
+export interface SyncStatus {
+  state: 'connected' | 'connecting' | 'error';
+  code?: string;
+  message?: string;
+}
+
 export interface TreeSyncAdapter {
   readonly mode: SyncMode;
   readonly roomId: string;
@@ -17,5 +23,6 @@ export interface TreeSyncAdapter {
   subscribePresence: (onCount: (count: number) => void) => () => void;
   subscribeActivity: (onUpdate: (items: ActivityLogItem[]) => void) => () => void;
   addActivity: (item: ActivityLogItem) => Promise<void>;
+  subscribeStatus?: (onStatus: (status: SyncStatus) => void) => () => void;
   dispose?: () => void;
 }
