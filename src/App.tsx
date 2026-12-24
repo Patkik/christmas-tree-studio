@@ -257,7 +257,7 @@ export function App() {
       holidayAudio.playComboChime(3);
       fireworkQueueRef.current.push({
         id: makeRandomId('fw_gm'),
-        target: [0, 14.5, -6.5],
+        target: [0, 10.4, -10.2],
         style: 'merry-christmas',
         paletteIndex: 0,
         seed: Math.floor(Date.now() / 60_000) ^ 0x20261225,
@@ -451,11 +451,11 @@ export function App() {
           : selectedFireworkStyle;
       const target: [number, number, number] = explicitTarget ?? [
         Number((style === 'merry-christmas' ? 0 : (Math.random() - 0.5) * spreadX).toFixed(2)),
-        Number((style === 'merry-christmas' ? 14.2 : 10.0 + Math.random() * 6.8).toFixed(2)),
-        Number((style === 'merry-christmas' ? -6.5 : -4.5 - Math.random() * 8.5).toFixed(2)),
+        Number((style === 'merry-christmas' ? 10.4 : 8.6 + Math.random() * 2.8).toFixed(2)),
+        Number((style === 'merry-christmas' ? -10.2 : -8.2 - Math.random() * 4.5).toFixed(2)),
       ];
       const size = Number(
-        (style === 'merry-christmas' ? 1.45 : 0.68 + Math.random() * 0.92).toFixed(2),
+        (style === 'merry-christmas' ? 1.35 : 0.68 + Math.random() * 0.85).toFixed(2),
       );
       const fw: FireworkBroadcast = {
         id: makeRandomId('fw'),
@@ -528,7 +528,7 @@ export function App() {
 
     const fw: FireworkBroadcast = {
       id: makeRandomId('fw_barrage'),
-      target: [0, 14.5, -6.5],
+      target: [0, 10.4, -10.2],
       style: 'merry-christmas',
       paletteIndex: 0,
       seed: Math.floor(Math.random() * 0x7fffffff),

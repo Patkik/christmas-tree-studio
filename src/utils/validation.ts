@@ -229,32 +229,32 @@ export function expandSwarmSpecs(
     const rng = createSeededRng(fw.seed);
     const specs: ExpandedFireworkSpec[] = [];
 
-    // Act 1: 4 flanking festive rockets left & right
+    // Act 1: 4 flanking festive rockets left & right (framed cleanly inside default camera)
     const flanks: Array<[number, number, number, ExpandedFireworkSpec['style'], number]> = [
-      [-9.2, 10.6, -7.2, 'star', 1],
-      [9.2, 10.8, -7.2, 'palm', 4],
-      [-5.6, 12.2, -8.4, 'chrysanthemum', 0],
-      [5.6, 12.4, -8.4, 'double-ring', 1],
+      [-8.6, 8.8, -8.8, 'star', 1],
+      [8.6, 8.9, -8.8, 'palm', 4],
+      [-5.4, 10.2, -9.8, 'chrysanthemum', 0],
+      [5.4, 10.3, -9.8, 'double-ring', 1],
     ];
     flanks.forEach(([x, y, z, style, pal], idx) => {
       specs.push({
-        target: [x + (rng() - 0.5) * 0.8, y + (rng() - 0.5) * 0.6, z],
+        target: [x + (rng() - 0.5) * 0.8, y + (rng() - 0.5) * 0.5, z],
         style,
         paletteIndex: pal % safePaletteCount,
         seed: (fw.seed ^ Math.imul(idx + 11, 0x85ebca6b)) >>> 0,
-        size: Number((0.92 + rng() * 0.28).toFixed(2)),
-        delaySec: Number((idx * 0.14 + rng() * 0.06).toFixed(3)),
+        size: Number((0.88 + rng() * 0.26).toFixed(2)),
+        delaySec: Number((idx * 0.12 + rng() * 0.05).toFixed(3)),
       });
     });
 
-    // Act 2: Central grand "MERRY CHRISTMAS" text-burst shell hovering above the star
+    // Act 2: Central grand "MERRY CHRISTMAS" text-burst shell framed squarely above the star
     specs.push({
-      target: [0, 14.5, -6.5],
+      target: [0, 10.4, -10.2],
       style: 'merry-christmas',
       paletteIndex: 0,
       seed: (fw.seed ^ 0xc2b2ae35) >>> 0,
-      size: 1.55,
-      delaySec: 0.72,
+      size: 1.38,
+      delaySec: 0.48,
       textLines: ['MERRY', 'CHRISTMAS'],
     });
 
@@ -269,18 +269,18 @@ export function expandSwarmSpecs(
     ];
     for (let i = 0; i < finaleStyles.length; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const spread = 3.8 + Math.floor(i / 2) * 3.1 + (rng() - 0.5) * 0.9;
+      const spread = 4.2 + Math.floor(i / 2) * 2.8 + (rng() - 0.5) * 0.8;
       specs.push({
         target: [
-          Number(clampNumber(side * spread, -13.5, 13.5).toFixed(2)),
-          Number((10.8 + rng() * 5.8).toFixed(2)),
-          Number((-6.5 - rng() * 4.5).toFixed(2)),
+          Number(clampNumber(side * spread, -13.0, 13.0).toFixed(2)),
+          Number((8.6 + rng() * 3.0).toFixed(2)),
+          Number((-8.8 - rng() * 3.6).toFixed(2)),
         ],
         style: finaleStyles[i],
         paletteIndex: [0, 1, 4, 2, 0, 5][i] % safePaletteCount,
         seed: (fw.seed ^ Math.imul(i + 37, 0x9e3779b1)) >>> 0,
-        size: Number((1.12 + rng() * 0.42).toFixed(2)),
-        delaySec: Number((1.22 + i * 0.14 + rng() * 0.08).toFixed(3)),
+        size: Number((0.95 + rng() * 0.36).toFixed(2)),
+        delaySec: Number((1.05 + i * 0.14 + rng() * 0.07).toFixed(3)),
       });
     }
 
@@ -291,11 +291,11 @@ export function expandSwarmSpecs(
     if (fw.style === 'merry-christmas') {
       return [
         {
-          target: [fw.target[0], Math.max(12.2, fw.target[1]), fw.target[2]],
+          target: [fw.target[0], Math.min(11.4, Math.max(9.6, fw.target[1])), Math.min(-9.2, fw.target[2])],
           style: 'merry-christmas',
           paletteIndex: Math.abs(fw.paletteIndex) % safePaletteCount,
           seed: fw.seed,
-          size: clampNumber(fw.size ?? 1.45, 1.25, 1.65),
+          size: clampNumber(fw.size ?? 1.32, 1.15, 1.55),
           delaySec: 0,
           textLines: ['MERRY', 'CHRISTMAS'],
         },

@@ -284,7 +284,7 @@ export function FireworksSystem({ queueRef, onLaunch, onDetonate }: FireworksSys
       switch (style) {
         case 'merry-christmas': {
           const tp = textPoints[i];
-          vel.set(tp.x * 8.2 * size, tp.y * 5.6 * size, (rng() - 0.5) * 0.35);
+          vel.set(tp.x * 8.4 * size, tp.y * 4.6 * size, (rng() - 0.5) * 0.3);
           vel.applyQuaternion(camFacingQuat);
           col = tp.lineIndex === 0 ? goldLine : i % 3 === 0 ? emeraldGlow : crimsonLine;
           endCol = tp.lineIndex === 0 ? cCore : goldLine;
